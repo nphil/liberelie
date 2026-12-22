@@ -18,7 +18,7 @@ Liberelie (`custom_components/liberelie`) is nphil's maintained local-only Home 
   - `brand/` — 8 HA brand PNGs (`icon`, `logo`, dark & `@2x`), rendered from `tools/brand/icon.svg` by `tools/render_brand.py`.
   - `www/liberelie-card.js` — BUILT card (committed); never edit it, its source is `card/`.
   - `translations/{en,de}.json` & `strings.json` — Keep synced with `python3 tools/sync_translations.py`.
-- `card/` — Source of the two dashboard cards (Lit + TypeScript, esbuild, the `lucent-ha` toolkit registered as `liberelie-lu-*`). See "Card".
+- `card/` — Source of the two dashboard cards (Lit + TypeScript, esbuild). See "Card".
 - `tests/` — Pytest suite (2,630+ tests including `tests/test_liberelie_upgrades.py`).
 - `tools/` — `render_brand.py` (brand assets), `sync_translations.py` (translation sync), `miele_lan_provision.py`, `dump_map_countries.py`.
 
@@ -42,11 +42,12 @@ uv run --with pillow python3 tools/render_brand.py
 ```
 
 ## Card (`card/`)
-Lucent design language (`skill://design-language`, `skill://lucent`): colours come only from the Home Assistant theme; the machine drawings are the one exception.
+nphil chose the original card's layout (drawn machines, badges, status box, button row, small last line) over a full Lucent redesign (card 1.1.0, withdrawn 2026-12-21). Improve it in place; do not change its layout or character without asking him. Surfaces and text come from the Home Assistant theme; the drawings, water blue and warm amber are the card's own.
 
 - `src/core/` — pure logic: `config.ts` (settings; every card 1.0 option still works), `entities.ts` (finds entities by device and translation key, so renames do not break it), `model.ts` (what a machine is doing, in words), `labels.ts`.
 - `src/art/machine.ts` — the washer and dryer drawings. State changes only switch `data-motion` / `data-door`; only `transform` and `opacity` animate, paused while off screen.
-- `src/card.ts` — both cards. The `hass` setter compares only the card's own entities, so other state changes in the house never redraw it. Show only controls that work in the current state.
+- `src/styles.ts` — the look, in the original card's class names; the changes made since are the block at its end.
+- `src/card.ts` — both cards. The `hass` setter compares only the card's own entities, so other state changes in the house never redraw it. Buttons that cannot work in the current state are greyed out, never hidden.
 - `src/ui/editor.ts` — editors on Home Assistant's `ha-form`.
 - If a translation key, attribute (`last_cycle`, `active_notification`) or service changes in Python, change `entities.ts` / `model.ts` with it.
 

@@ -1,4 +1,4 @@
-/** The dev page: the real card in a mini Home Assistant. Query: `state` (see SCENARIOS), `theme`, `width`, `layout`, `text` (percent), `card=single`, `sheet=N`, `fail=1`. `window.__lb` gives scripts the layout checks. */
+/** The dev page: the real card in a mini Home Assistant. Query: `state` (see SCENARIOS), `theme`, `width`, `layout`, `text` (percent), `card=single`, `fail=1`. `window.__lb` gives scripts the layout checks. */
 import "../src/main.ts";
 import type { LibereliePairCard } from "../src/card.ts";
 import { layoutChecks } from "./checks.ts";
@@ -16,13 +16,13 @@ document.documentElement.style.fontSize = `${get("text", "100")}%`;
 const frame = document.getElementById("frame")!;
 frame.style.width = get("width", "390") === "full" ? "100%" : `${get("width", "390")}px`;
 const hass = new FakeHass(get("state", "now"));
+hass.themes = { darkMode: theme.endsWith("dark") };
 if (q.has("fail")) hass.fail = "The machine did not answer. Check that it is switched on.";
 const single = get("card", "pair") === "single";
 const card = document.createElement(single ? "liberelie-card" : "liberelie-pair-card") as LibereliePairCard;
 card.setConfig(single ? { type: "custom:liberelie-card", appliance: "washer" } : { type: "custom:liberelie-pair-card", layout: get("layout", "stacked"), leak_entity: "binary_sensor.leak" });
 card.hass = hass;
 frame.append(card);
-if (q.has("sheet")) setTimeout(() => { card._sheet = Number(q.get("sheet")); }, 100);
 document.addEventListener("hass-notification", (e) => console.warn("toast:", (e as CustomEvent).detail.message));
 if (q.has("bare")) document.body.classList.add("bare");
 else {

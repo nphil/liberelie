@@ -1,11 +1,7 @@
 /** Loading this module registers the two laundry cards and lists them in Home Assistant's card picker. */
-import { LuButton, LuChip, LuHoldButton, LuRoot, LuSheet, defineElements } from "lucent-ha";
 import "./card.ts";
 import "./ui/editor.ts";
 import { CARD_VERSION } from "./version.ts";
-
-// The toolkit's elements the cards use, registered as <liberelie-lu-...>. Only these (and what they render) reach the bundle.
-defineElements("liberelie", [LuRoot, LuButton, LuHoldButton, LuChip, LuSheet]);
 
 interface CustomCardsWindow extends Window {
   customCards?: Array<Record<string, unknown>>;

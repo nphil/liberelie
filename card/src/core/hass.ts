@@ -30,6 +30,7 @@ export interface Hass {
   entities?: Record<string, HassEntityEntry | undefined>;
   devices?: Record<string, HassDevice | undefined>;
   locale?: { language?: string };
+  themes?: { darkMode?: boolean };
   formatEntityState?(state: HassState, value?: string): string;
   /** Home Assistant's own service call; it rejects with the integration's error (its translated message). */
   callService(domain: string, service: string, data?: Record<string, unknown>, target?: { entity_id: string | string[] }): Promise<unknown>;

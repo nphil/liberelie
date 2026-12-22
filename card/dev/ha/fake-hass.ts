@@ -38,6 +38,7 @@ export class FakeHass implements Hass {
   entities: NonNullable<Hass["entities"]> = {};
   devices: NonNullable<Hass["devices"]> = {};
   locale = { language: "en-US" };
+  themes: Hass["themes"] = { darkMode: true };
   calls: unknown[][] = [];
   fail = "";
 

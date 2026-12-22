@@ -27,21 +27,19 @@ const send = (method, params = {}) => new Promise((ok, fail) => { pending.set(++
 const failures = [];
 let count = 0;
 
-async function shoot(name, { width, doc, sheet, ...query }) {
-  const height = sheet === undefined ? 900 : 844;
-  await send("Emulation.setDeviceMetricsOverride", { width: width + 24, height, deviceScaleFactor: 1, mobile: false });
-  await send("Page.navigate", { url: `${base}/?${new URLSearchParams({ ...query, width: String(width), bare: "1", ...(sheet === undefined ? {} : { sheet }) })}` });
+async function shoot(name, { width, doc, ...query }) {
+  await send("Emulation.setDeviceMetricsOverride", { width: width + 24, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: `${base}/?${new URLSearchParams({ ...query, width: String(width), bare: "1" })}` });
   const read = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
-  for (let i = 0; i < 50 && !(await read("Boolean(window.__lb?.card.shadowRoot?.querySelector('.unit'))").catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 50 && !(await read("Boolean(window.__lb?.card.shadowRoot?.querySelector('.ml-unit'))").catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 350));
   const checks = await read("window.__lb.checks()");
   const box = await read("(() => { const r = document.getElementById('frame').getBoundingClientRect(); return [r.width, r.height]; })()");
-  if (sheet === undefined) await send("Emulation.setDeviceMetricsOverride", { width: width + 24, height: Math.ceil(box[1] + 24), deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: width + 24, height: Math.ceil(box[1] + 24), deviceScaleFactor: 1, mobile: false });
   const { data } = await send("Page.captureScreenshot", { format: "webp", quality: 88 });
   writeFileSync(resolve(out, `${name}.webp`), Buffer.from(data, "base64"));
   if (docs && doc) { mkdirSync(resolve(root, "../docs/images"), { recursive: true }); writeFileSync(resolve(root, `../docs/images/card-${name}.webp`), Buffer.from(data, "base64")); }
   count++;
-  if (sheet !== undefined) return;
   for (const o of checks.overlaps) failures.push(`${name}: overlap ${o}`);
   for (const o of checks.outside) failures.push(`${name}: outside the card "${o}"`);
   if (checks.horizontalScroll) failures.push(`${name}: scrolls sideways`);
@@ -61,7 +59,6 @@ try {
     await shoot(`${state}-side-1100`, { state, theme: "flat-dark", width: 1100, layout: "side_by_side" });
   }
   await shoot("single-390", { state: "running", theme: "flat-light", width: 390, card: "single" });
-  await shoot("sheet-390", { state: "now", theme: "flat-dark", width: 390, sheet: "0" });
 } finally {
   ws.close();
   await fetch(`${cdp}/json/close/${target.id}`).catch(() => {});

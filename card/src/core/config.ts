@@ -21,6 +21,8 @@ export interface CardSettings {
   leak?: string;
   imageFit: "contain" | "cover";
   details: boolean;
+  /** Only the one-machine card: joins its corners to the card above or below. */
+  stackPosition: "standalone" | "top" | "bottom";
 }
 
 export type RawConfig = Record<string, unknown> & { type?: string };
@@ -56,6 +58,7 @@ export function pairSettings(raw: RawConfig | undefined): CardSettings {
     leak: text(c.leak_entity),
     imageFit: c.image_fit === "cover" ? "cover" : "contain",
     details: c.show_diagnostics !== false,
+    stackPosition: "standalone",
   };
 }
 
@@ -68,5 +71,6 @@ export function singleSettings(raw: RawConfig | undefined): CardSettings {
     machines: [source(c, c.appliance === "dryer" ? "dryer" : "washer", "")],
     imageFit: c.image_fit === "cover" ? "cover" : "contain",
     details: c.show_diagnostics !== false,
+    stackPosition: c.stack_position === "top" || c.stack_position === "bottom" ? c.stack_position : "standalone",
   };
 }

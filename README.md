@@ -1,6 +1,6 @@
 # Liberelie
 
-**Local-only Miele appliances for Home Assistant — native SuperVision LAN push, laundry fault & maintenance decoding, Platinum-grade reliability, and a bundled Lucent Washer & Dryer card.**
+**Local-only Miele appliances for Home Assistant — native SuperVision LAN push, laundry fault & maintenance decoding, Platinum-grade reliability, and a bundled Washer & Dryer card.**
 
 <p align="center">
   <img src="custom_components/liberelie/brand/logo@2x.png" alt="Liberelie" width="320" />
@@ -26,7 +26,7 @@ Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](htt
   - Filters all Miele int16 temperature sentinels (`<= -32000`, fixing `-32766` → `-558°F` on WXD160 Drain/Spin) and invalid spin-speed sentinels.
   - Suppresses phantom TwinDos entities on washers whose DOP2 `2/1585` device context reports unsupported zeroed containers (e.g. WXD160).
   - Full redacted Home Assistant Diagnostics (`diagnostics.py`) covering config entry, push listener counters, per-device telemetry, and on-demand MCU firmware builds (`2/17`).
-- **Bundled laundry card** in the Lucent style, registered automatically (see [the card](#bundled-dashboard-card)).
+- **Bundled laundry card** with your two machines drawn and moving live, registered automatically (see [the card](#bundled-dashboard-card)).
   - True-to-hardware SVG artwork (Miele W1 Excellence / T1 Excellence) with RPM-scaled drum spin animation, hinged open/closed doors, live DirectSensor screen readout (including fault codes like `F66`), aligned `Door closed`/`Door open` pill, inline fault/maintenance banner with plain-English remedy, and optional floor leak sensor pill.
 
 ---
@@ -59,11 +59,12 @@ Delete the entry under **Settings → Devices & Services → Liberelie** (this a
 | ![Both machines running](docs/images/card-running-flat-dark-390.webp) | ![Stacked machines, running](docs/images/card-running-glass-dark-768.webp) |
 | ![Washer ready to start](docs/images/card-ready-flat-light-390.webp) | ![Dryer done, washer door open](docs/images/card-now-flat-light-768.webp) |
 
-Each machine shows one big line (time left, Done, Ready, Off), when it will be finished, and only the controls that work right now:
+The drawn machines follow the real ones: the door opens, the drum turns, water and warm air move, and the little display shows the time left. Tap one for its history. Beside it:
 
-- **Turn on / Turn off**, **Start** with program, temperature, spin and soil level once the dial is on MobileStart, and **Hold to stop** while it runs (a quick tap asks first).
+- The program, what it is doing now, the time left, when it finishes, and after a load the energy and water it used.
+- **Wake / Power off**, **Start** with program, temperature, spin and soil level once the dial is on MobileStart, and **Stop**, which asks "Really stop?" first. Buttons that cannot work right now are greyed out.
 - Faults and messages say what is wrong and what to do.
-- The three dots, or a tap on the machine, open the last load, lifetime energy and water, and the connection.
+- A small last line with the connection, operating hours and lifetime energy and water.
 
 It follows the Home Assistant theme and registers itself; there is no resource to add. Machines are found automatically.
 
@@ -81,9 +82,9 @@ leak_entity: binary_sensor.laundry_leak_sensor_water_leak   # optional
 | `washer_device_id`, `dryer_device_id` | automatic | Which machine, if you have several (`washer_prefix`, `washer_entity` and the dryer's also work) |
 | `washer_image`, `dryer_image`, `image_fit` | the drawing | Your own pictures; `contain` or `cover` |
 | `leak_entity` | none | A water leak sensor |
-| `show_diagnostics` | `true` | The details button |
+| `show_diagnostics` | `true` | The small last line (connection, hours, totals) |
 
-`custom:liberelie-card` shows one machine: `appliance` (`washer` or `dryer`), `name`, `device_id`, `custom_image`, `image_fit`, `show_diagnostics`.
+`custom:liberelie-card` shows one machine: `appliance` (`washer` or `dryer`), `name`, `device_id`, `custom_image`, `image_fit`, `stack_position`, `show_diagnostics`.
 
 ## Laundry Fault Codes (W1 / T1)
 

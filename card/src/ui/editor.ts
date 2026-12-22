@@ -29,7 +29,7 @@ const SINGLE: Field[] = [
 ];
 const LABELS: Record<string, string> = {
   title: "Title", layout: "Arrangement", stack_order: "Order", washer_device_id: "Washer", washer_name: "Washer name", dryer_device_id: "Dryer", dryer_name: "Dryer name",
-  leak_entity: "Leak sensor", show_header: "Show the title row", show_diagnostics: "Show the details button", appliance: "Machine", device_id: "Device", name: "Name", custom_image: "Picture address (optional)",
+  leak_entity: "Leak sensor", show_header: "Show the title row", show_diagnostics: "Show connection and totals", appliance: "Machine", device_id: "Device", name: "Name", custom_image: "Picture address (optional)",
 };
 const DEFAULTS: RawConfig = { title: "Laundry", layout: "stacked", stack_order: "dryer_top", show_header: true, show_diagnostics: true, appliance: "washer" };
 

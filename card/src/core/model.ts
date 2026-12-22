@@ -1,4 +1,4 @@
-/** What one machine is doing, in words and numbers ready to draw. Pure: Home Assistant's states in, a view out. */
+/** What one machine is doing, in the words and numbers the card draws. Pure: Home Assistant's states in, a view out. */
 import type { Appliance, MachineSource } from "./config.ts";
 import type { Machine, Role } from "./entities.ts";
 import { ago, clock, display, duration, parseNumber, parseTime } from "./format.ts";
@@ -6,61 +6,59 @@ import type { Hass, HassState } from "./hass.ts";
 import { known } from "./hass.ts";
 import { DRYER_DIAL, DRYING_STEPS, PHASES, PROGRAMS, WASHER_DIAL, humanize } from "./labels.ts";
 
-export type Phase = "missing" | "offline" | "off" | "idle" | "ready" | "scheduled" | "running" | "paused" | "done";
-export type Motion = "still" | "wash" | "spin" | "dry" | "cool";
-export type Tone = "neutral" | "live" | "positive" | "warning" | "danger";
+export type Tone = "idle" | "ready" | "accent" | "running" | "warn" | "done" | "danger";
+export type Motion = "idle" | "wash" | "spin" | "dry" | "cool" | "paused" | "done";
 
-export interface Fact { icon: string; text: string; label: string }
-export interface Choice { value: string; label: string }
-export interface Picker { role: Role; entity: string; label: string; value: string; options: Choice[] }
-export interface Alert { fault: boolean; code: string; title: string; meaning: string; remedy: string; entity: string; acknowledge?: string }
-export interface Row { label: string; value: string; entity?: string }
+export interface Alert { severity: "fault" | "info"; code: string; title: string; meaning: string; remedy: string; entity: string }
+export interface Chip { text: string; tone?: "warn" | "ok" }
+export interface Picker { role: Role; entity: string; label: string; value: string; options: { value: string; label: string }[] }
 
 export interface MachineView {
   appliance: Appliance;
-  name: string;
-  model: string;
+  title: string;
+  series: string;
   image?: string;
-  phase: Phase;
-  tone: Tone;
-  /** The one big thing: "42 min", "Done", "Off". */
-  headline: string;
-  /** Under it: the program and what is happening. */
-  detail: string;
-  /** Right of the headline while it runs: "Done at 10:48 PM". */
-  aside: string;
-  /** One short line of help, only when there is something the person must do at the machine. */
-  hint: string;
-  percent?: number;
-  doorOpen: boolean;
-  remoteReady: boolean;
-  facts: Fact[];
+  statusLabel: string;
+  statusTone: Tone;
+  /** Tapping the machine opens this entity. */
+  statusEntity?: string;
+  rawStatus: string;
+  isRunning: boolean;
+  isFinished: boolean;
+  isOff: boolean;
+  offline: boolean;
+  mobileStart: boolean;
+  door?: { entity: string; label: string; open: boolean; asleep: boolean };
   alert?: Alert;
+  acknowledge?: string;
+  /** The boxed line: program, what it is doing, the time left, a line of explanation and the progress. */
+  program: string;
+  phase: string;
+  time: string;
+  sub: string;
+  percent?: number;
+  chips: Chip[];
+  footer: string[];
+  live: boolean;
+  power?: { entity: string; label: string; on: boolean };
+  start?: { entity: string; enabled: boolean };
+  stop?: { entity: string; enabled: boolean };
   pickers: Picker[];
-  can: { wake?: string; turnOff?: string; start?: string; stop?: string };
   dryCare?: { entity: string; on: boolean };
-  /** For the header: when it finishes, or since when it is done. */
   finishesAt?: number;
-  art: { motion: Motion; doorOpen: boolean; screen: string; screenTone: Tone; lit: boolean; dial: number; startLit: boolean };
-  sections: { title: string; rows: Row[] }[];
+  // The drawing.
+  dialAngle: number;
+  screenText: string;
+  motion: Motion;
+  spinDur: string;
+  spinSheen: number;
 }
 
-const RUNNING_STATES = new Set(["in_use", "autocleaning"]);
-const PAUSED_STATES = new Set(["pause", "rinse_hold", "program_interrupted", "failure"]);
-const OFF_STATES = new Set(["off", "locked"]);
-
-function phaseOf(status: HassState | undefined, running: HassState | undefined): Phase {
-  if (!status || status.state === "unavailable") return "offline";
-  const s = status.state;
-  if (s === "not_connected") return "offline";
-  if (RUNNING_STATES.has(s) || (s === "unknown" && running?.state === "on")) return "running";
-  if (PAUSED_STATES.has(s)) return "paused";
-  if (s === "program_ended") return "done";
-  if (s === "waiting_to_start") return "scheduled";
-  if (s === "programmed") return "ready";
-  if (OFF_STATES.has(s) || s === "unknown") return "off";
-  return "idle";
-}
+const STATUS: Record<string, [string, Tone]> = {
+  off: ["Off", "idle"], on: ["On", "ready"], idle: ["Idle", "idle"], programmed: ["Ready", "ready"], waiting_to_start: ["Scheduled", "accent"], in_use: ["Running", "running"], pause: ["Paused", "warn"],
+  program_ended: ["Finished", "done"], program_interrupted: ["Interrupted", "warn"], rinse_hold: ["Rinse hold", "warn"], failure: ["Fault", "danger"], service: ["Service", "warn"],
+  not_connected: ["Offline", "idle"], locked: ["Locked", "warn"], autocleaning: ["Cleaning", "running"], unavailable: ["Offline", "idle"], missing: ["Not found", "idle"], unknown: ["Asleep", "idle"],
+};
 
 const inRange = (n: number | undefined, low: number, high: number): number | undefined => (n !== undefined && n >= low && n <= high ? n : undefined);
 
@@ -69,213 +67,153 @@ export function viewOf(hass: Hass, source: MachineSource, machine: Machine, now:
   const at = (role: Role): HassState | undefined => (id(role) ? hass.states[id(role)!] : undefined);
   const value = (role: Role) => { const s = at(role); return known(s) ? s : undefined; };
   const number = (role: Role) => parseNumber(value(role)?.state);
+  const isOn = (role: Role) => at(role)?.state === "on";
+  const usable = (role: Role) => (at(role) && at(role)!.state !== "unavailable" ? id(role) : undefined);
   const locale = hass.locale?.language;
-  const name = (role: Role, words: Record<string, string>): string => {
-    const s = value(role);
+  const words = (s: HassState | undefined, names: Record<string, string>): string => {
     if (!s || s.state === "no_program" || s.state === "not_running") return "";
-    return words[s.state] ?? hass.formatEntityState?.(s) ?? humanize(s.state);
+    return names[s.state] ?? hass.formatEntityState?.(s) ?? humanize(s.state);
   };
-  const withUnit = (role: Role, digits = 0): string | undefined => {
+  const measure = (role: Role): string | undefined => {
     const n = number(role);
     if (n === undefined) return undefined;
     const unit = String(at(role)?.attributes.unit_of_measurement ?? "");
-    return `${n.toLocaleString(locale, { maximumFractionDigits: digits })}${unit.startsWith("°") || unit === "%" ? "" : " "}${unit}`.trim();
+    return `${Math.round(n).toLocaleString(locale)}${/^(°|%)/.test(unit) ? "" : " "}${unit}`.trim();
   };
 
-  /** The cycle record is in litres; people read it in the unit Home Assistant shows water in. */
-  const volume = (litres: number): string => (at("water")?.attributes.unit_of_measurement === "gal" ? `${(litres / 3.785).toFixed(0)} gal` : `${Math.round(litres)} L`);
+  const rawStatus = at("status")?.state.toLowerCase() ?? "missing";
+  const offline = ["missing", "unavailable", "not_connected"].includes(rawStatus);
+  const isRunning = !offline && (rawStatus === "in_use" || rawStatus === "autocleaning" || (rawStatus === "unknown" && isOn("running")));
+  const isPaused = rawStatus === "pause" || rawStatus === "rinse_hold" || rawStatus === "program_interrupted";
+  const isFinished = rawStatus === "program_ended";
+  const isWaiting = rawStatus === "waiting_to_start";
+  const isOff = offline || rawStatus === "off" || rawStatus === "unknown" && !isRunning;
+  const mobileStart = !offline && isOn("mobileStart");
+  const alert = offline ? undefined : alertOf(at, id, rawStatus);
+  const stopped = rawStatus === "failure";
 
-  const status = at("status");
-  const phase: Phase = !id("status") ? "missing" : phaseOf(status, at("running"));
-  const working = phase === "running" || phase === "paused";
-  const program = name("program", PROGRAMS);
-  const step = name("phase", PHASES);
+  const rawProgram = value("program")?.state ?? value("programSelect")?.state ?? "";
+  const programLabel = isOff ? "" : words(value("program") ?? value("programSelect"), PROGRAMS);
+  const rawPhase = value("phase")?.state ?? "";
   const remaining = inRange(number("remaining"), 0, 1439);
   const elapsed = inRange(number("elapsed"), 0, 1439);
   const startIn = inRange(number("startIn"), 1, 1439);
+  const finishesAt = isRunning || isWaiting ? parseTime(value("finish")?.state) ?? (isRunning && remaining ? now + remaining * 60_000 : undefined) : undefined;
+  let percent: number | undefined;
+  if (isFinished) percent = 100;
+  else if (isRunning || isPaused || stopped) percent = inRange(number("progress"), 0, 100) ?? (remaining !== undefined && elapsed !== undefined && remaining + elapsed > 0 ? (elapsed / (remaining + elapsed)) * 100 : undefined);
+
   const last = value("lastCycle");
   const lastEnd = parseTime(last?.attributes.finished_at);
-  const lastProgram = last ? PROGRAMS[last.state] ?? hass.formatEntityState?.(last) ?? humanize(last.state) : "";
-  const doorOpen = at("door")?.state === "on";
-  const remoteReady = at("mobileStart")?.state === "on";
-  const finishesAt = working || phase === "scheduled" ? parseTime(value("finish")?.state) ?? (phase === "running" && remaining ? now + remaining * 60_000 : undefined) : undefined;
+  const lastMinutes = parseNumber(last?.attributes.duration_min);
 
-  let percent = working ? inRange(number("progress"), 0, 100) : undefined;
-  if (working && percent === undefined && remaining !== undefined && elapsed !== undefined && remaining + elapsed > 0) percent = (elapsed / (remaining + elapsed)) * 100;
+  let time = "";
+  if (isFinished) time = "Done";
+  else if (isWaiting && startIn) time = `In ${duration(startIn)}`;
+  else if (remaining && (isRunning || isPaused || stopped || rawStatus === "programmed")) time = duration(remaining);
 
-  let headline = "";
-  let aside = "";
-  let detail = "";
-  let tone: Tone = "neutral";
-  const doing = [program, step && step.toLowerCase() !== program.toLowerCase() ? step.toLowerCase() : ""].filter(Boolean).join(", ");
-  switch (phase) {
-    case "running":
-      tone = "live";
-      headline = remaining ? duration(remaining) : step || "Running";
-      detail = doing || "Program running";
-      aside = finishesAt ? `Done at ${clock(finishesAt, locale)}` : "";
-      break;
-    case "paused":
-      tone = "warning";
-      headline = status?.state === "rinse_hold" ? "Rinse hold" : status?.state === "program_interrupted" || status?.state === "failure" ? "Stopped" : "Paused";
-      detail = [program, remaining ? `${duration(remaining)} left` : ""].filter(Boolean).join(", ");
-      break;
-    case "done":
-      tone = "positive";
-      headline = "Done";
-      detail = [program || lastProgram, lastEnd ? `finished ${ago(lastEnd, now, locale)}` : ""].filter(Boolean).join(", ") || "Ready to unload";
-      break;
-    case "scheduled":
-      tone = "live";
-      headline = startIn ? `Starts in ${duration(startIn)}` : "Scheduled";
-      detail = program;
-      aside = finishesAt ? `Done at ${clock(finishesAt, locale)}` : "";
-      break;
-    case "ready":
-      headline = "Ready";
-      detail = [program, remaining ? duration(remaining) : ""].filter(Boolean).join(", ");
-      break;
-    case "idle":
-      headline = "On";
-      detail = program || "No program chosen";
-      break;
-    case "off":
-      headline = "Off";
-      detail = lastProgram ? `Last load: ${lastProgram}${lastEnd ? `, ${ago(lastEnd, now, locale)}` : ""}` : "No load recorded yet";
-      break;
-    case "offline":
-      headline = "Not reachable";
-      detail = "Check that it has power and is on your Wi-Fi";
-      break;
-    default:
-      headline = "Not set up";
-      detail = `No ${source.appliance} found. Add it in Settings, under Devices.`;
+  let sub = "Turn the dial to MobileStart to start from here";
+  if (rawStatus === "missing") sub = `Add the ${source.appliance} under Settings, Devices`;
+  else if (offline) sub = "Check that it has power and Wi-Fi";
+  else if (isOff) sub = last ? `Last: ${[words(last, PROGRAMS), lastMinutes ? duration(lastMinutes) : "", lastEnd ? ago(lastEnd, now, locale) : ""].filter(Boolean).join(", ")}` : "No load recorded yet";
+  else if (finishesAt) sub = `Finishes at ${clock(finishesAt, locale)}`;
+  else if (isFinished) sub = lastEnd ? `Ready to unload since ${clock(lastEnd, locale)}` : "Ready to unload";
+  else if (isPaused || stopped) sub = "Waiting at the machine";
+  else if (isRunning) sub = "Program running";
+  else if (mobileStart) sub = isOn("door") ? "Close the door to start" : "MobileStart is on";
+
+  const chips: Chip[] = [];
+  const chip = (text: string | undefined, tone?: Chip["tone"]) => { if (text) chips.push({ text, tone }); };
+  if (!isOff) {
+    if (number("temperature")) chip(measure("temperature"));
+    if (number("spin")) chip(measure("spin"));
+    if (source.appliance === "dryer") chip(words(value("dryness"), DRYING_STEPS));
+    if (mobileStart && !isRunning) chip("MobileStart", "ok");
+    if (isFinished) {
+      const kwh = parseNumber(last?.attributes.energy_kwh);
+      const litres = parseNumber(last?.attributes.water_l);
+      if (kwh) chip(`${kwh.toLocaleString(locale, { maximumFractionDigits: 1 })} kWh`);
+      // The cycle record is in litres; people read it in the unit Home Assistant shows water in.
+      if (litres) chip(at("water")?.attributes.unit_of_measurement === "gal" ? `${Math.round(litres / 3.785)} gal` : `${Math.round(litres)} L`);
+    }
   }
 
-  const facts: Fact[] = [];
-  const fact = (icon: string, label: string, text: string | undefined) => { if (text) facts.push({ icon, label, text }); };
-  if (working || phase === "ready" || phase === "scheduled" || phase === "done") {
-    const degrees = number("temperature");
-    if (degrees !== undefined && degrees > 0) fact("mdi:thermometer", "Temperature", withUnit("temperature"));
-    if (number("spin")) fact("mdi:rotate-right", "Spin speed", withUnit("spin"));
-    if (source.appliance === "dryer") fact("mdi:weather-sunny", "Dryness", name("dryness", DRYING_STEPS));
-  }
-  if (phase === "done" && lastEnd) {
-    const kwh = parseNumber(last?.attributes.energy_kwh);
-    const litres = parseNumber(last?.attributes.water_l);
-    if (kwh) fact("mdi:flash", "Energy", `${kwh.toLocaleString(locale, { maximumFractionDigits: 1 })} kWh`);
-    if (litres) fact("mdi:water", "Water", volume(litres));
-  }
-
-  const alert = alertOf(at, id, phase);
-  const canSet = !working && remoteReady && (phase === "ready" || phase === "idle");
-  const picker = (role: Role, label: string, words: Record<string, string> = {}): Picker | undefined => {
+  const picker = (role: Role, label: string, names: Record<string, string> = {}, unit = ""): Picker | undefined => {
     const s = at(role);
     const options = Array.isArray(s?.attributes.options) ? (s!.attributes.options as string[]) : [];
     if (!s || s.state === "unavailable" || options.length < 2) return undefined;
-    return { role, entity: s.entity_id, label, value: s.state, options: options.map((o) => ({ value: o, label: words[o] ?? hass.formatEntityState?.(s, o) ?? humanize(o) })) };
+    return { role, entity: s.entity_id, label, value: s.state, options: options.map((o) => ({ value: o, label: `${names[o] ?? hass.formatEntityState?.(s, o) ?? humanize(o)}${unit}` })) };
   };
-  const pickers = canSet
-    ? [picker("programSelect", "Program", PROGRAMS), picker("drynessSelect", "Dryness", DRYING_STEPS), picker("washTemperature", "Temperature"), picker("washSpin", "Spin speed"), picker("washSoil", "Soil level")].filter((p): p is Picker => p !== undefined)
+  const canChoose = !isRunning && !isPaused && !offline;
+  const pickers = canChoose
+    ? [
+        picker("programSelect", "Program", PROGRAMS),
+        picker("drynessSelect", "Dryness", DRYING_STEPS),
+        ...(mobileStart ? [picker("washTemperature", "Temperature"), picker("washSpin", "Spin speed", {}, " rpm"), picker("washSoil", "Soil level", {}, " soil")] : []),
+      ].filter((p): p is Picker => p !== undefined)
     : [];
 
-  const usable = (role: Role) => (at(role) && at(role)!.state !== "unavailable" ? id(role) : undefined);
-  const awake = phase === "idle" || phase === "ready" || phase === "done";
-  const can = {
-    wake: phase === "off" ? usable("wake") ?? usable("power") : undefined,
-    turnOff: awake && at("power")?.state === "on" ? id("power") : undefined,
-    start: remoteReady && !doorOpen && (phase === "ready" || phase === "idle" || phase === "paused") ? usable("start") : undefined,
-    stop: working || phase === "scheduled" ? usable("stop") : undefined,
-  };
-  let hint = "";
-  if (id("start") && (phase === "ready" || phase === "idle")) hint = doorOpen ? "Close the door to start" : remoteReady ? "" : "Turn the dial to MobileStart to start from here";
-  if (phase === "off" && doorOpen === false && at("wake") === undefined && at("power") === undefined) hint = "Switch it on at the machine";
-
-  const code = value("program")?.state ?? "";
+  const push = value("push")?.state;
+  const lifetime = [measure("energy"), measure("water")].filter(Boolean).map((t) => `${t} total`);
+  const doorState = value("door");
+  const door = id("door") && !offline ? { entity: id("door")!, open: doorState?.state === "on", asleep: !doorState, label: !doorState ? "Asleep" : doorState.state === "on" ? "Door open" : "Door closed" } : undefined;
+  const powerEntity = usable("power") ?? (isOff ? usable("wake") : undefined);
+  const powerOn = isOn("power");
   const dials = source.appliance === "dryer" ? DRYER_DIAL : WASHER_DIAL;
-  const lit = phase !== "off" && phase !== "offline" && phase !== "missing";
+  const spinning = rawPhase === "spin" || rawPhase === "thermo_spin";
+  const rpm = inRange(number("spin"), 1, 2400) ?? 1200;
+  const [statusLabel, statusTone] = alert?.severity === "fault" ? STATUS.failure : isRunning ? STATUS.in_use : STATUS[rawStatus] ?? STATUS.unknown;
+
   return {
-    appliance: source.appliance,
-    name: source.name,
-    model: [machine.device?.manufacturer, machine.device?.model_id ?? machine.device?.model].filter(Boolean).join(" "),
-    image: source.image,
-    phase, tone: alert?.fault ? "danger" : tone, headline, detail, aside, hint, percent, doorOpen, remoteReady, facts, alert, pickers, can,
-    dryCare: known(at("dryCare")) ? { entity: id("dryCare")!, on: at("dryCare")!.state === "on" } : undefined,
-    finishesAt: phase === "running" ? finishesAt : undefined,
-    art: {
-      motion: motionOf(source.appliance, phase, value("phase")?.state ?? ""),
-      doorOpen,
-      lit,
-      screen: alert?.fault ? alert.code || "Err" : phase === "done" ? "End" : remaining && (working || phase === "ready") ? display(remaining) : startIn && phase === "scheduled" ? display(startIn) : lit ? "0:00" : "",
-      screenTone: alert?.fault ? "danger" : phase === "done" ? "positive" : "neutral",
-      dial: lit ? dials[code] ?? (remoteReady ? 26 : -26) : 0,
-      startLit: remoteReady || phase === "running" || phase === "ready",
-    },
-    sections: sectionsOf(),
+    appliance: source.appliance, title: source.name, image: source.image,
+    series: machine.device ? `${machine.device.manufacturer ?? "Miele"} ${machine.device.model_id ?? machine.device.model ?? ""} · ${source.appliance === "dryer" ? "T1" : "W1"} Excellence` : "Miele",
+    statusLabel, statusTone, statusEntity: id("status"), rawStatus, isRunning, isFinished, isOff, offline, mobileStart, door, alert,
+    acknowledge: alert ? usable("acknowledge") : undefined,
+    program: programLabel || (offline ? "Not reachable" : isOff ? "Standby" : "No program selected"),
+    phase: isOff ? "" : words(value("phase"), PHASES).replace(new RegExp(`^${programLabel}$`, "i"), ""),
+    time, sub, percent, chips,
+    live: push !== undefined && push !== "polling",
+    footer: offline ? [] : [push === undefined ? "" : push === "polling" ? "LAN poll" : "LAN push", measure("wifi") ? `Wi-Fi ${measure("wifi")}` : "", number("hours") === undefined ? "" : `${Math.round(number("hours")!).toLocaleString(locale)} hrs`, ...lifetime].filter(Boolean),
+    power: powerEntity && !offline ? { entity: powerEntity, label: powerOn ? "Power off" : "Wake", on: powerOn } : undefined,
+    start: id("start") && !offline ? { entity: id("start")!, enabled: mobileStart && !isRunning && !isOn("door") && !isOff } : undefined,
+    stop: id("stop") && !offline ? { entity: id("stop")!, enabled: isRunning || isPaused || isWaiting } : undefined,
+    pickers,
+    dryCare: known(at("dryCare")) ? { entity: id("dryCare")!, on: isOn("dryCare") } : undefined,
+    finishesAt: isRunning ? finishesAt : undefined,
+    dialAngle: isOff ? 0 : dials[rawProgram] ?? (mobileStart ? 26 : -26),
+    screenText: alert?.severity === "fault" ? (/^F\d+$/i.test(alert.code) ? alert.code.toUpperCase() : "ERR")
+      : isFinished ? "END"
+      : isWaiting && startIn ? display(startIn)
+      : remaining !== undefined && !isOff ? display(remaining)
+      : alert ? "INFO"
+      : isOff ? "--:--" : "0:00",
+    motion: isRunning ? (source.appliance === "dryer" ? (rawPhase.includes("cool") ? "cool" : "dry") : spinning ? "spin" : "wash") : isPaused ? "paused" : isFinished ? "done" : "idle",
+    spinDur: spinning ? `${Math.max(0.32, Math.min(1.85, 620 / rpm)).toFixed(2)}s` : { soak: "6.4s", drain: "5.2s", rinse: "3.2s", rinses: "3.2s" }[rawPhase] ?? "4.2s",
+    spinSheen: Number(Math.max(0.14, Math.min(0.55, (rpm - 200) / 2600)).toFixed(2)),
   };
-
-  function sectionsOf(): MachineView["sections"] {
-    const rows = (...list: (Row | undefined)[]) => list.filter((r): r is Row => r !== undefined && r.value !== "");
-    const row = (label: string, text: string | undefined, role?: Role): Row | undefined => (text ? { label, value: text, entity: role ? id(role) : undefined } : undefined);
-    const minutes = parseNumber(last?.attributes.duration_min);
-    const kwh = parseNumber(last?.attributes.energy_kwh);
-    const litres = parseNumber(last?.attributes.water_l);
-    const push = value("push")?.state;
-    return [
-      {
-        title: "Last load",
-        rows: rows(
-          row("Program", lastProgram, "lastCycle"),
-          row("Finished", lastEnd ? `${ago(lastEnd, now, locale)}, ${clock(lastEnd, locale)}` : undefined, "lastCycle"),
-          row("Took", minutes ? duration(minutes) : undefined),
-          row("Energy", kwh ? `${kwh.toLocaleString(locale, { maximumFractionDigits: 2 })} kWh` : undefined),
-          row("Water", litres ? volume(litres) : undefined),
-        ),
-      },
-      {
-        title: "This machine",
-        rows: rows(row("Energy used so far", withUnit("energy"), "energy"), row("Water used so far", withUnit("water"), "water"), row("Hours run", withUnit("hours"), "hours")),
-      },
-      {
-        title: "Connection",
-        rows: rows(row("Updates", push === undefined ? undefined : push === "polling" ? "Checked every minute" : "Sent by the machine", "push"), row("Wi-Fi signal", withUnit("wifi"), "wifi")),
-      },
-    ].filter((s) => s.rows.length > 0);
-  }
-}
-
-function motionOf(appliance: Appliance, phase: Phase, step: string): Motion {
-  if (phase !== "running") return "still";
-  if (appliance === "dryer") return /cool/.test(step) ? "cool" : "dry";
-  return /spin/.test(step) ? "spin" : "wash";
 }
 
 /** The machine's own message, if it has one: the code, what it means and what to do, all supplied by the integration. */
-function alertOf(at: (role: Role) => HassState | undefined, id: (role: Role) => string | undefined, phase: Phase): Alert | undefined {
-  if (phase === "offline" || phase === "missing") return undefined;
+function alertOf(at: (role: Role) => HassState | undefined, id: (role: Role) => string | undefined, rawStatus: string): Alert | undefined {
   const notice = at("notice");
-  const flagged = at("failure")?.state === "on" || at("status")?.state === "failure";
-  const acknowledge = at("acknowledge") && at("acknowledge")!.state !== "unavailable" ? id("acknowledge") : undefined;
+  const flagged = at("failure")?.state === "on" || rawStatus === "failure";
   if (known(notice) && notice.state !== "none") {
-    const a = notice.attributes;
-    const say = (key: string) => (typeof a[key] === "string" ? (a[key] as string) : "");
-    const fault = flagged || say("severity") === "fault";
-    return { fault, code: say("code"), title: say("title") || humanize(notice.state), meaning: say("meaning"), remedy: say("remedy") || "Check the display on the machine.", entity: notice.entity_id, acknowledge };
+    const say = (key: string) => (typeof notice.attributes[key] === "string" ? (notice.attributes[key] as string) : "");
+    const severity = flagged || say("severity") === "fault" ? "fault" : "info";
+    return { severity, code: say("code") || (severity === "fault" ? "Fault" : "Info"), title: say("title") || humanize(notice.state), meaning: say("meaning"), remedy: say("remedy") || "Check the display on the machine.", entity: notice.entity_id };
   }
-  if (flagged) return { fault: true, code: "", title: "The machine reports a fault", meaning: "", remedy: "Check the display on the machine for the code.", entity: id("failure") ?? id("status")!, acknowledge };
-  if (at("info")?.state === "on") return { fault: false, code: "", title: "The machine has a message", meaning: "", remedy: "Check the display on the machine.", entity: id("info")!, acknowledge };
+  if (flagged) return { severity: "fault", code: "Fault", title: "The machine reports a fault", meaning: "", remedy: "Check the display on the machine for the code.", entity: id("failure") ?? id("status")! };
+  if (at("info")?.state === "on") return { severity: "info", code: "Info", title: "Attention needed", meaning: "", remedy: "Check the filters, the water tap or the message on the machine.", entity: id("info")! };
   return undefined;
 }
 
-/** The line beside the title: what matters most right now across the machines. */
-export function summaryOf(views: MachineView[], now: number, locale?: string): string {
-  const trouble = views.find((v) => v.alert?.fault);
-  if (trouble) return `${trouble.name} needs attention`;
-  const running = views.filter((v) => v.phase === "running" && v.finishesAt && v.finishesAt > now).sort((a, b) => a.finishesAt! - b.finishesAt!);
-  if (running.length > 1) return `All done at ${clock(running[running.length - 1].finishesAt!, locale)}`;
-  const done = views.filter((v) => v.phase === "done");
+/** The small line beside the title: what matters most right now across the machines. */
+export function summaryOf(views: MachineView[], locale?: string): string {
+  const trouble = views.find((v) => v.alert?.severity === "fault");
+  if (trouble) return `${trouble.title} needs attention`;
+  const done = views.filter((v) => v.isFinished);
   if (done.length > 1) return "Both loads are done";
-  if (done.length === 1) return `${done[0].name} is ready to unload`;
-  if (running.length === 1) return `${running[0].name} done at ${clock(running[0].finishesAt!, locale)}`;
-  return "";
+  if (done.length === 1) return `${done[0].title} is done`;
+  const ends = views.flatMap((v) => (v.finishesAt ? [v.finishesAt] : []));
+  return ends.length ? `Done at ${clock(Math.max(...ends), locale)}` : "";
 }

@@ -24,7 +24,7 @@ test("machines are found by the integration's keys, also after their entities we
     delete hass.states[id];
   }
   const m = pairSettings({}).machines[1];
-  assert.equal(viewOf(hass, m, findMachine(hass, m), Date.now()).headline, "42 min");
+  assert.equal(viewOf(hass, m, findMachine(hass, m), Date.now()).time, "42 min");
 });
 
 test("a dashboard made for card 1.0 still finds its machines by prefix", () => {
@@ -33,35 +33,34 @@ test("a dashboard made for card 1.0 still finds its machines by prefix", () => {
   assert.deepEqual(s.machines.map((m) => findMachine(hass, m).device?.id), ["dryer", "washer"]);
 });
 
-test("only controls that work are offered", () => {
+test("controls work only when the machine can take them", () => {
   const running = views("running").washer;
-  assert.ok(running.can.stop);
-  assert.deepEqual([running.can.start, running.can.wake, running.can.turnOff, running.pickers.length], [undefined, undefined, undefined, 0]);
+  assert.deepEqual([running.stop?.enabled, running.start?.enabled, running.pickers.length], [true, false, 0]);
   const ready = views("ready");
-  assert.ok(ready.washer.can.start);
+  assert.deepEqual([ready.washer.start?.enabled, ready.washer.stop?.enabled], [true, false]);
   assert.equal(ready.washer.pickers.length, 4);
-  assert.equal(ready.dryer.can.start, undefined, "no remote start until the dial is on MobileStart");
-  assert.match(ready.dryer.hint, /MobileStart/);
+  assert.equal(ready.dryer.start?.enabled, false, "no remote start until the dial is on MobileStart");
+  assert.match(ready.dryer.sub, /MobileStart/);
 });
 
 test("an open door blocks the start and says so", () => {
   const { washer } = views("ready", (h) => { h.states["binary_sensor.laundry_room_washer_door_open"]!.state = "on"; });
-  assert.equal(washer.can.start, undefined);
-  assert.equal(washer.hint, "Close the door to start");
+  assert.equal(washer.start?.enabled, false);
+  assert.equal(washer.sub, "Close the door to start");
 });
 
 test("a machine that cannot be reached shows no numbers and no controls", () => {
   const { washer } = views("offline");
-  assert.equal(washer.phase, "offline");
-  assert.deepEqual([washer.percent, washer.aside, washer.facts.length, Object.values(washer.can).filter(Boolean).length], [undefined, "", 0, 0]);
+  assert.equal(washer.statusLabel, "Offline");
+  assert.deepEqual([washer.percent, washer.time, washer.chips.length, washer.pickers.length, washer.power, washer.start, washer.stop], [undefined, "", 0, 0, undefined, undefined, undefined]);
 });
 
-test("a fault shows its code, meaning and remedy, and the machine reads as stopped", () => {
+test("a fault shows its code, meaning and remedy, also on the drawn display", () => {
   const { washer } = views("fault");
-  assert.equal(washer.headline, "Stopped");
+  assert.equal(washer.statusLabel, "Fault");
   assert.equal(washer.alert?.code, "F11");
-  assert.equal(washer.alert?.fault, true);
-  assert.equal(washer.art.screen, "F11");
+  assert.equal(washer.alert?.severity, "fault");
+  assert.equal(washer.screenText, "F11");
 });
 
 test("progress comes from the times when the machine sends no percentage", () => {
@@ -70,10 +69,10 @@ test("progress comes from the times when the machine sends no percentage", () =>
 });
 
 test("the header says what matters most", () => {
-  const line = (scene: string) => { const { washer, dryer } = views(scene); return summaryOf([dryer, washer], Date.now(), "en-US"); };
+  const line = (scene: string) => { const { washer, dryer } = views(scene); return summaryOf([dryer, washer], "en-US"); };
   assert.equal(line("fault"), "Washer needs attention");
-  assert.match(line("running"), /^All done at /);
-  assert.equal(line("now"), "Dryer is ready to unload");
+  assert.match(line("running"), /^Done at /);
+  assert.equal(line("now"), "Dryer is done");
   assert.equal(line("offline"), "");
 });
 
