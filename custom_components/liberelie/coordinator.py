@@ -17,7 +17,7 @@ import datetime as dt
 import errno
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from enum import StrEnum
 from typing import Any
@@ -69,6 +69,7 @@ from .const import (
     STATUS_OFF,
     STATUS_PAUSE,
     STATUS_PROGRAM_ENDED,
+    STATUS_ON,
     STATUS_PROGRAMMED,
     STATUS_WAITING_TO_START,
     WASHER_EXTRAS,
@@ -1126,20 +1127,18 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         answered so EK037 modules are never stalled while sleeping)."""
         forced = self._washer_options_forced
         self._washer_options_forced = False
-        if (
-            not self.washer_options_supported
-            or not self._device_context_answered
-            or self._washer_options_leaf.stopped
-            or self._data.mainboard_asleep
-        ):
+        if not self.washer_options_supported or not self._device_context_answered:
             return
         state = self._data.state
         status = usable_status(state)
         if status in (STATUS_IN_USE, STATUS_PAUSE):
             return
         if status not in (*PROGRAM_SELECTABLE_STATUSES, STATUS_WAITING_TO_START):
+            # Nothing is selectable (off, ended, asleep): no stale options.
             self._data.washer_options = None
             self._washer_options_tried_for = None
+            return
+        if self._washer_options_leaf.stopped or self._data.mainboard_asleep:
             return
         selection = (state.get("ProgramID"), status)
         if (
@@ -1175,15 +1174,14 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         """Opportunistically read DOP2 2/6193 (`CDV_SensorData`) on a running
         washer once 2/1585 has answered. Latches permanently off on 403/404 or
         after 3 misses so unsupported firmware incurs zero ongoing load."""
-        if (
-            not self.washer_options_supported
-            or not self._device_context_answered
-            or self._washer_sensor_leaf.stopped
-            or self._data.mainboard_asleep
-        ):
+        if not self.washer_options_supported or not self._device_context_answered:
             return
         status = usable_status(self._data.state)
         if status not in (STATUS_IN_USE, STATUS_PAUSE):
+            # Live readings of a running programme: none once it is over.
+            self._data.washer_sensor_data = None
+            return
+        if self._washer_sensor_leaf.stopped or self._data.mainboard_asleep:
             return
         try:
             st, body = await self.client.request(
@@ -1289,6 +1287,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         elif rec is not None and rec.outcome == "running" and status in (
             STATUS_PROGRAM_ENDED,
             STATUS_OFF,
+            STATUS_ON,
             STATUS_PROGRAMMED,
         ):
             rec.outcome = "finished" if status == STATUS_PROGRAM_ENDED else "interrupted"
@@ -1298,16 +1297,45 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
                 rec.duration_min = elapsed
             elif self._cycle_started_mono is not None:
                 rec.duration_min = max(1, round((time.monotonic() - self._cycle_started_mono) / 60))
+            # Only this cycle's running totals: the `last_*` values in the
+            # context still describe the cycle before (and a finished one may
+            # already have reset to 0).
             ctx = self._data.device_context
-            if ctx.get("last_energy_wh") is not None:
-                rec.energy_kwh = round(ctx["last_energy_wh"] / 1000.0, 3)
-            elif ctx.get("current_energy_wh") is not None:
-                rec.energy_kwh = round(ctx["current_energy_wh"] / 1000.0, 3)
-            if ctx.get("last_water_l") is not None:
-                rec.water_l = ctx["last_water_l"]
-            elif ctx.get("current_water_l") is not None:
-                rec.water_l = ctx["current_water_l"]
+            energy = ctx.get("current_energy_wh")
+            if energy is not None:
+                rec.energy_kwh = max(rec.energy_kwh or 0.0, round(energy / 1000.0, 3))
+            water = ctx.get("current_water_l")
+            if water is not None:
+                rec.water_l = max(rec.water_l or 0, water)
             self._cycle_started_mono = None
+
+    def restore_cycle(self, saved: dict[str, Any]) -> None:
+        """Take over the cycle record saved before Home Assistant restarted."""
+        if "outcome" not in saved:
+            return
+        record = CycleRecord(
+            **{f.name: saved[f.name] for f in fields(CycleRecord) if f.name in saved}
+        )
+        current = self._data.last_cycle
+        if current is not None:
+            # The same programme, still running: keep when it really started.
+            if (
+                current.outcome == record.outcome == "running"
+                and current.program_id == record.program_id
+                and record.started_at
+            ):
+                current.started_at = record.started_at
+                self._cycle_started_mono = None
+            return
+        status = usable_status(self._data.state)
+        if record.outcome == "running" and status not in (
+            None, STATUS_IN_USE, STATUS_PAUSE,
+        ):
+            # It ended while Home Assistant was not running; when is unknown.
+            record.outcome = (
+                "finished" if status == STATUS_PROGRAM_ENDED else "interrupted"
+            )
+        self._data.last_cycle = record
 
     async def _maybe_refresh_notifications(self) -> None:
         """Read the dishwasher's active notifications (DOP2 2/131, #15), or
@@ -1359,6 +1387,12 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self.fab, st, len(body), self._notifications_leaf.misses, LEAF_MAX_MISSES,
         )
 
+    def _laundry_signal_active(self) -> bool:
+        state = self._data.state
+        return usable_status(state) not in (None, STATUS_OFF) and bool(
+            state.get("SignalInfo") or state.get("SignalFailure")
+        )
+
     async def _refresh_laundry_notifications(self) -> None:
         """Read DOP2 2/131 (GLOBAL_NTFCTN_Show) on washers, dryers, and
         washer-dryers only while SignalInfo or SignalFailure is active.
@@ -1366,14 +1400,18 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         Zero extra HTTP load while healthy; sub-second code delivery when a
         SuperVision push flips SignalInfo or SignalFailure to True.
         """
-        if self.protocol_version == 2 or self._notifications_leaf.stopped:
+        if self.protocol_version == 2:
             return
-        state = self._data.state
-        has_signal = bool(state.get("SignalInfo")) or bool(state.get("SignalFailure"))
-        if usable_status(state) in (None, STATUS_OFF) or not has_signal:
+        if not self._laundry_signal_active():
             self._data.notifications = Notifications()
             return
+        if self._notifications_leaf.stopped:
+            return
         st, body, outcome, parsed = await self._read_notifications()
+        if not self._laundry_signal_active():
+            # A push cleared the signals while the list was being read.
+            self._data.notifications = Notifications()
+            return
         if parsed is not None:
             self._data.notifications = parsed
             return

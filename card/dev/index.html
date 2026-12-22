@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Liberelie card harness</title>
+  <style>
+    html { font-family: Roboto, system-ui, sans-serif; }
+    body { margin: 0; }
+    #bar { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; font-size: 14px; color: var(--primary-text-color); border-bottom: 1px solid var(--divider-color); }
+    #bar label { display: flex; align-items: center; gap: 6px; }
+    #stage { padding: 16px; box-sizing: border-box; }
+    body.bare #stage { padding: 0; }
+    #frame { margin: 0 auto; max-width: 100%; }
+  </style>
+</head>
+<body>
+  <div id="bar"></div>
+  <div id="stage"><div id="frame"></div></div>
+  <script type="module" src="/dev/dist/harness.js"></script>
+</body>
+</html>

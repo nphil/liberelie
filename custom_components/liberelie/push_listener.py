@@ -165,7 +165,8 @@ class MielePushListener:
 
     Lifecycle:
         listener = MielePushListener(...)
-        await listener.start()         # binds HTTP, then mDNS-advertises
+        await listener.bind()          # HTTP
+        await listener.advertise(ip)   # mDNS
         ...
         await listener.stop()
     """
@@ -212,18 +213,41 @@ class MielePushListener:
         return self._our_fab
 
     async def start(self) -> None:
+        """Bind the port, then advertise at the constructor's `host_ip`."""
+        try:
+            await self.bind()
+            await self.advertise(self._host_ip)
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def bind(self) -> None:
+        """Serve HTTP. Nothing is announced until `advertise`."""
         if AsyncZeroconf is None:
             raise RuntimeError("zeroconf not installed — push listener cannot run")
+        try:
+            await self._start_http()
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def advertise(self, host_ip: str) -> None:
+        """Announce the bound port over mDNS. A no-op if already announced at
+        `host_ip`; a failure withdraws what it registered and keeps the port."""
+        if self._service_infos:
+            if host_ip == self._host_ip:
+                return
+            await self._withdraw_mdns()
+        self._host_ip = host_ip
         if self._zc is None:
             self._zc = AsyncZeroconf(ip_version=IPVersion.V4Only)
-        # Port first: an advertisement left on Home Assistant's shared
+        # Port first (`bind`): an advertisement left on Home Assistant's shared
         # zeroconf by a failed start blocks the next one with
         # ServiceNameAlreadyRegistered until Home Assistant restarts.
         try:
-            await self._start_http()
             await self._advertise_mdns()
         except BaseException:
-            await self.stop()
+            await self._withdraw_mdns()
             raise
         _LOGGER.info(
             "Miele push listener started: %s on %s:%d (fab=%s)",
@@ -233,14 +257,18 @@ class MielePushListener:
             self._our_fab,
         )
 
+    async def _withdraw_mdns(self) -> None:
+        infos, self._service_infos = self._service_infos, []
+        if self._zc is None:
+            return
+        for info in infos:
+            try:
+                await self._zc.async_unregister_service(info)
+            except Exception as err:
+                _LOGGER.debug("mDNS unregister of %s failed: %s", info.name, err)
+
     async def stop(self) -> None:
-        if self._zc is not None:
-            for info in self._service_infos:
-                try:
-                    await self._zc.async_unregister_service(info)
-                except Exception as err:
-                    _LOGGER.debug("mDNS unregister of %s failed: %s", info.name, err)
-        self._service_infos = []
+        await self._withdraw_mdns()
         if self._owns_zc and self._zc is not None:
             await self._zc.async_close()
             self._zc = None
@@ -275,8 +303,10 @@ class MielePushListener:
                 properties=desc,
                 server=self._hostname,
             )
-            await self._zc.async_register_service(info, allow_name_change=True)
+            # Recorded first: a cancellation during registration must still
+            # withdraw it (unregistering one that never registered is a no-op).
             self._service_infos.append(info)
+            await self._zc.async_register_service(info, allow_name_change=True)
             _LOGGER.info(
                 "mDNS advertised: %s server=%s addr=%s:%d group=%s "
                 "devicetype=%s — appliances will reach us at this address+port",

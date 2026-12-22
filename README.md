@@ -6,7 +6,7 @@
   <img src="custom_components/liberelie/brand/logo@2x.png" alt="Liberelie" width="320" />
 </p>
 
-Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](https://github.com/tiehfood/ha-miele-at-lan) focused on Home Assistant Platinum quality-scale practices, rock-solid LAN resiliency on Miele's embedded `EK037`/`EK057` Wi-Fi modules, rich W1/T1 laundry error & maintenance decoding, and a zero-dependency Lucent dashboard card bundled directly with the integration.
+Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](https://github.com/tiehfood/ha-miele-at-lan) focused on Home Assistant Platinum quality-scale practices, rock-solid LAN resiliency on Miele's embedded `EK037`/`EK057` Wi-Fi modules, rich W1/T1 laundry error & maintenance decoding, and a Lucent dashboard card bundled with the integration.
 
 ---
 
@@ -14,7 +14,7 @@ Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](htt
 
 - **100% Local LAN after one-time pairing** — talks directly to your Miele appliances over AES-256-CBC / HMAC-SHA256 (`MieleH256`) on your home network. Zero cloud polling, zero cloud dependency during operation.
 - **True Local Push (`SuperVision`)** — registers a local push listener (default port `18084`, distinct mDNS instance `Liberelie <fab>`) so status, program phase, remaining time, door, and alert changes arrive immediately instead of waiting on a poll.
-- **Fast, Non-Blocking Home Assistant Startup** — shares Home Assistant's managed `aiohttp.ClientSession` (`inject-websession`), serializes per-appliance requests with an `asyncio.Lock` to prevent embedded lwIP stalls, bounds mDNS discovery, defers heavy DOP2 reads past startup, and declares `PARALLEL_UPDATES = 0` on every platform.
+- **Fast, Non-Blocking Home Assistant Startup** — the integration loads without waiting for any appliance. Finding, enrolling and first reads run in the background, and each appliance's entities appear as soon as it answers. An appliance that is asleep or off shows as unavailable until it does.
 - **Laundry Fault & Maintenance Code Decoding (W1 / T1)** — reads DOP2 `2/131` (`GLOBAL_NTFCTN_Show`) only when `SignalFailure` or `SignalInfo` is active (zero idle overhead, instant push-triggered refresh when a fault rises) and exposes:
   - `sensor.<appliance>_notification` with plain-English `code`, `severity`, `title`, `meaning`, and `remedy` attributes covering **all 30** firmware fault codes verified on TXD160WP (`2/148`) plus W1 washer faults (`F1`–`F400`, including `F66` Clean airways / plinth filter, `F11` Drainage fault, `F10` Water intake, `F138` Waterproof leak protection).
   - `event.<appliance>_notification` firing `fault` and `info` events for automations.
@@ -26,9 +26,7 @@ Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](htt
   - Filters all Miele int16 temperature sentinels (`<= -32000`, fixing `-32766` → `-558°F` on WXD160 Drain/Spin) and invalid spin-speed sentinels.
   - Suppresses phantom TwinDos entities on washers whose DOP2 `2/1585` device context reports unsupported zeroed containers (e.g. WXD160).
   - Full redacted Home Assistant Diagnostics (`diagnostics.py`) covering config entry, push listener counters, per-device telemetry, and on-demand MCU firmware builds (`2/17`).
-- **Bundled Lucent Laundry Card** — automatically registers `/liberelie_static/liberelie-card.js` in Lovelace:
-  - `custom:liberelie-pair-card` with **flush stacked tower** (Dryer on top, slim WTV stacking kit, Washer on bottom) or **side-by-side** layout, selectable in the visual card editor.
-  - `custom:liberelie-card` for a single washer or dryer.
+- **Bundled laundry card** in the Lucent style, registered automatically (see [the card](#bundled-dashboard-card)).
   - True-to-hardware SVG artwork (Miele W1 Excellence / T1 Excellence) with RPM-scaled drum spin animation, hinged open/closed doors, live DirectSensor screen readout (including fault codes like `F66`), aligned `Door closed`/`Door open` pill, inline fault/maintenance banner with plain-English remedy, and optional floor leak sensor pill.
 
 ---
@@ -48,31 +46,44 @@ Liberelie is an independent, maintained fork of [`tiehfood/ha-miele-at-lan`](htt
 
 ---
 
+### Removing
+
+Delete the entry under **Settings → Devices & Services → Liberelie** (this also removes Home Assistant's push registration from the appliances that can be reached), then uninstall Liberelie in the Marketplace or HACS and restart.
+
+---
+
 ## Bundled Dashboard Card
 
-Liberelie automatically registers its card resource at `/liberelie_static/liberelie-card.js?v=<version>`.
+| Phone | Tablet, glass theme |
+|---|---|
+| ![Both machines running](docs/images/card-running-flat-dark-390.webp) | ![Stacked machines, running](docs/images/card-running-glass-dark-768.webp) |
+| ![Washer ready to start](docs/images/card-ready-flat-light-390.webp) | ![Dryer done, washer door open](docs/images/card-now-flat-light-768.webp) |
 
-### Stacked Washer + Dryer (`custom:liberelie-pair-card`)
+Each machine shows one big line (time left, Done, Ready, Off), when it will be finished, and only the controls that work right now:
+
+- **Turn on / Turn off**, **Start** with program, temperature, spin and soil level once the dial is on MobileStart, and **Hold to stop** while it runs (a quick tap asks first).
+- Faults and messages say what is wrong and what to do.
+- The three dots, or a tap on the machine, open the last load, lifetime energy and water, and the connection.
+
+It follows the Home Assistant theme and registers itself; there is no resource to add. Machines are found automatically.
 
 ```yaml
 type: custom:liberelie-pair-card
-title: Laundry
-layout: stacked          # stacked | side_by_side
-stacked_order: dryer_top # dryer_top | washer_top
-washer_prefix: laundry_room_washer
-dryer_prefix: laundry_room_dryer
-leak_entity: binary_sensor.laundry_leak_sensor_water_leak # optional
+leak_entity: binary_sensor.laundry_leak_sensor_water_leak   # optional
 ```
 
-### Single Appliance (`custom:liberelie-card`)
+| Option (`liberelie-pair-card`) | Default | |
+|---|---|---|
+| `title`, `show_header` | `Laundry`, `true` | The title row, with the summary and the leak sensor |
+| `layout` | `stacked` | `stacked` or `side_by_side` |
+| `stack_order` | `dryer_top` | `dryer_top` or `washer_top` |
+| `washer_name`, `dryer_name` | `Washer`, `Dryer` | |
+| `washer_device_id`, `dryer_device_id` | automatic | Which machine, if you have several (`washer_prefix`, `washer_entity` and the dryer's also work) |
+| `washer_image`, `dryer_image`, `image_fit` | the drawing | Your own pictures; `contain` or `cover` |
+| `leak_entity` | none | A water leak sensor |
+| `show_diagnostics` | `true` | The details button |
 
-```yaml
-type: custom:liberelie-card
-appliance: washer        # washer | dryer
-entity_prefix: laundry_room_washer
-```
-
----
+`custom:liberelie-card` shows one machine: `appliance` (`washer` or `dryer`), `name`, `device_id`, `custom_image`, `image_fit`, `show_diagnostics`.
 
 ## Laundry Fault Codes (W1 / T1)
 

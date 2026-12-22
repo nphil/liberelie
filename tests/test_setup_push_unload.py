@@ -174,9 +174,10 @@ class _Harness:
             def __init__(self, hass, entry, client, *, fab, enrollment) -> None:
                 self.fab = fab
                 self.pushes: list[PushEvent] = []
+                self.last_update_success = True
                 harness.coordinators[fab] = self
 
-            async def async_config_entry_first_refresh(self) -> None:
+            async def async_late_first_refresh(self) -> None:
                 if harness.refresh_gate is not None:
                     harness.refresh_started.set()
                     await harness.refresh_gate.wait()
@@ -222,7 +223,10 @@ class _Harness:
         monkeypatch.setattr(liberelie.ir, "async_delete_issue", lambda *a, **k: None)
         monkeypatch.setattr(liberelie, "registered_appliance_name", lambda hass, entry_id, fab: None)
 
-        self.hass = SimpleNamespace(data={}, services=_Services(), config_entries=_ConfigEntries())
+        self.hass = SimpleNamespace(
+            data={}, services=_Services(), config_entries=_ConfigEntries(),
+            verify_event_loop_thread=lambda what: None,
+        )
 
     def entry(self, devices: list[str], options: dict | None = None) -> _Entry:
         return _Entry(self.port, devices, options)
@@ -250,6 +254,7 @@ def _raw_plain(document: dict) -> str:
 
 
 async def _settle(entry: _Entry) -> None:
+    await entry.runtime_data.connect_task
     await asyncio.gather(*entry.background, return_exceptions=True)
 
 
@@ -267,7 +272,7 @@ async def test_setup_browses_then_binds_then_enrolls_with_the_listener_hostname(
     listener = entry.runtime_data.listener
     try:
         assert h.events == [
-            ("browse", 0, False),
+            ("browse", 0, True),
             ("enroll", len(MIELE_SERVICE_TYPES), True, listener.hostname, True),
         ]
         assert listener.hostname == synthetic_mac_hostname(HA_FAB)
@@ -325,11 +330,10 @@ async def test_push_during_the_first_refresh_is_dropped_at_debug(monkeypatch, ca
     h.refresh_started = asyncio.Event()
     entry = h.entry([FAB])
 
-    setup = asyncio.create_task(liberelie.async_setup_entry(h.hass, entry))
+    assert await asyncio.wait_for(liberelie.async_setup_entry(h.hass, entry), WAIT) is True
     await asyncio.wait_for(h.refresh_started.wait(), WAIT)
     await h.push(FAB)
     h.refresh_gate.set()
-    assert await asyncio.wait_for(setup, WAIT) is True
     await _settle(entry)
     try:
         assert h.coordinators[FAB].pushes == []
@@ -429,38 +433,77 @@ async def test_unload_stops_nothing_when_the_platforms_refuse(monkeypatch) -> No
         await entry.runtime_data.listener.stop()
 
 
-# --- failed setup ------------------------------------------------------------------
+# --- failures and unload while the background connect runs --------------------------
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "where,error",
-    [
-        ("enroll", RuntimeError("enrollment broke")),
-        ("enroll", asyncio.CancelledError()),
-        ("ident", RuntimeError("ident gate broke")),
-    ],
-    ids=["enroll-error", "enroll-cancelled", "ident-error"],
-)
-async def test_failed_setup_releases_what_it_started(monkeypatch, where, error) -> None:
+async def test_a_failing_connect_is_retried_until_it_works(monkeypatch) -> None:
+    monkeypatch.setattr(liberelie, "CONNECT_RETRY_DELAYS", (0.0,))
     h = _Harness(monkeypatch, enrolled=[FAB])
-    if where == "enroll":
-        h.enroll_error = error
-    else:
-        h.ident_error = error
+    h.enroll_error = RuntimeError("enrollment broke")
     entry = h.entry([FAB])
 
-    with pytest.raises(type(error)) as raised:
-        await liberelie.async_setup_entry(h.hass, entry)
+    assert await liberelie.async_setup_entry(h.hass, entry) is True
+    async with asyncio.timeout(WAIT):
+        while len([e for e in h.events if e[0] == "enroll"]) < 2:
+            await asyncio.sleep(0)
+    h.enroll_error = None
+    await _settle(entry)
+    try:
+        assert list(entry.runtime_data.coordinators) == [FAB]
+        # Advertised once however often the connect ran.
+        assert len(h.zc.live) == len(MIELE_SERVICE_TYPES)
+    finally:
+        assert await liberelie.async_unload_entry(h.hass, entry) is True
 
-    assert raised.value is error
-    # The listener was up and advertising when the failure hit.
-    assert h.events[1][1:3] == (len(MIELE_SERVICE_TYPES), True)
+
+@pytest.mark.asyncio
+async def test_an_appliance_whose_ident_gate_breaks_is_left_out(monkeypatch) -> None:
+    h = _Harness(monkeypatch, enrolled=[FAB])
+    h.ident_error = RuntimeError("ident gate broke")
+    entry = h.entry([FAB])
+
+    assert await liberelie.async_setup_entry(h.hass, entry) is True
+    await _settle(entry)
+    try:
+        assert entry.runtime_data.coordinators == {}
+        assert [c.exited for c in h.clients] == [True]
+        assert [w.missing for w in h.watchers] == [{FAB}]
+    finally:
+        assert await liberelie.async_unload_entry(h.hass, entry) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hang", ["browse", "enroll", "advertise", "refresh"])
+async def test_unload_mid_connect_releases_everything(monkeypatch, hang) -> None:
+    h = _Harness(monkeypatch, enrolled=[FAB])
+    reached = asyncio.Event()
+
+    async def _never(*args, **kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    if hang == "browse":
+        monkeypatch.setattr(liberelie, "mdns_discover_household", _never)
+    elif hang == "enroll":
+        monkeypatch.setattr(liberelie, "enroll_all", _never)
+    elif hang == "advertise":
+        monkeypatch.setattr(h.zc, "async_register_service", _never)
+    else:
+        h.refresh_gate = asyncio.Event()
+        h.refresh_started = reached
+    entry = h.entry([FAB])
+
+    async with asyncio.timeout(WAIT):
+        assert await liberelie.async_setup_entry(h.hass, entry) is True
+        await reached.wait()
+        connect = entry.runtime_data.connect_task
+        assert await liberelie.async_unload_entry(h.hass, entry) is True
+
+    assert connect.done()
     assert not await _accepts(h.port)
     assert h.zc.live == []
     assert all(c.exited for c in h.clients)
-    assert len(h.clients) == (1 if where == "ident" else 0)
-    assert entry.unsubscribed == (
-        [liberelie._async_options_updated] if where == "ident" else []
-    )
-    assert entry.runtime_data.listener is None
     assert entry.runtime_data.clients == []
+    assert entry.runtime_data.coordinators == {}
+    assert entry.runtime_data.listener is None
+    assert all(task.done() for task in entry.background)

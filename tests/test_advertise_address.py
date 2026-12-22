@@ -19,7 +19,7 @@ from custom_components.liberelie.push_listener import (
     detect_lan_ip_toward,
     resolve_advertise_ip,
 )
-from homeassistant.exceptions import ConfigEntryNotReady
+from tests.support import setup_connected
 
 DETECTED_IP = "203.0.113.5"
 CONFIGURED_IP = "192.0.2.50"
@@ -61,8 +61,11 @@ class _FakeListener:
         self.hostname = "Miele-fakehost.local."
         _FakeListener.instances.append(self)
 
-    async def start(self) -> None:
+    async def bind(self) -> None:
         return None
+
+    async def advertise(self, host_ip: str) -> None:
+        self.advertised = host_ip
 
     async def stop(self) -> None:
         return None
@@ -77,10 +80,19 @@ class _FakeEntry:
     def add_update_listener(self, cb):
         return lambda: None
 
+    def async_create_background_task(self, hass, coro, name):
+        return asyncio.get_running_loop().create_task(coro)
+
+
+class _FakeConfigEntries:
+    async def async_forward_entry_setups(self, entry, platforms) -> None:
+        return None
+
 
 class _FakeHass:
     def __init__(self) -> None:
         self.data: dict = {}
+        self.config_entries = _FakeConfigEntries()
 
 
 def _entry(
@@ -103,9 +115,8 @@ def _entry(
 def _run_setup_cloud(
     monkeypatch, entry: _FakeEntry, *, mdns_hosts: tuple[str, ...] = ()
 ) -> dict:
-    """Drive real `_setup_cloud` up to the point it observes the effective
-    advertise IP, then short-circuit via the (real) "no devices reachable"
-    path so we never touch actual sockets or HTTP.
+    """Drive real `_setup_cloud` and its background connect, with nothing
+    enrolling, so we never touch actual sockets or HTTP.
 
     Routing toward an appliance address picks TOWARD_APPLIANCE_IP, toward
     anything else (the public IP) DETECTED_IP, like a host whose default
@@ -152,13 +163,23 @@ def _run_setup_cloud(
     monkeypatch.setattr(liberelie, "enroll_all", _fake_enroll_all)
     monkeypatch.setattr(liberelie, "async_get_clientsession", lambda hass: None)
 
-    hass = _FakeHass()
-    with pytest.raises(ConfigEntryNotReady):
-        asyncio.run(liberelie._setup_cloud(hass, entry))
+    class _Watcher:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def async_start(self) -> None:
+            return None
+
+    monkeypatch.setattr(liberelie, "MissedApplianceWatcher", _Watcher)
+    monkeypatch.setattr(liberelie.ir, "async_create_issue", lambda *a, **k: None)
+    monkeypatch.setattr(liberelie.ir, "async_delete_issue", lambda *a, **k: None)
+    monkeypatch.setattr(liberelie, "registered_appliance_name", lambda hass, entry_id, fab: None)
+
+    assert asyncio.run(setup_connected(_FakeHass(), entry)) is True
 
     assert len(_FakeListener.instances) == 1
     return {
-        "listener_host_ip": _FakeListener.instances[0].kwargs["host_ip"],
+        "listener_host_ip": _FakeListener.instances[0].advertised,
         "mdns_exclude_ip": captured_mdns_kwargs["exclude_ip"],
         "mdns_exclude_ip_is_configured": captured_mdns_kwargs["exclude_ip_is_configured"],
         "routed_toward": routed_toward,

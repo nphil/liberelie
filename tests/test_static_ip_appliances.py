@@ -10,14 +10,13 @@ import asyncio
 import logging
 from types import MappingProxyType
 
-import pytest
-from homeassistant.exceptions import ConfigEntryNotReady
 
 import custom_components.liberelie as liberelie
 from custom_components.liberelie.enrollment_report import issue_id
 from custom_components.liberelie import enrollment
 from custom_components.liberelie.enrollment import EnrolledDevice
 from custom_components.liberelie.enrollment_report import FailedDevice
+from tests.support import setup_connected
 
 LISTED = "000100000001"
 STATIC = "000100000002"
@@ -30,15 +29,19 @@ class _Listener:
     hostname = "Miele-fake.local."
     started: list["_Listener"] = []
     stopped: list["_Listener"] = []
+    advertised: list[str] = []
     start_error: BaseException | None = None
 
     def __init__(self, **kwargs) -> None:
         pass
 
-    async def start(self) -> None:
+    async def bind(self) -> None:
         if _Listener.start_error is not None:
             raise _Listener.start_error
         _Listener.started.append(self)
+
+    async def advertise(self, host_ip: str) -> None:
+        _Listener.advertised.append(host_ip)
 
     async def stop(self) -> None:
         _Listener.stopped.append(self)
@@ -61,7 +64,9 @@ class _Coordinator:
     def __init__(self, hass, entry, client, *, fab, enrollment) -> None:
         self.fab = fab
 
-    async def async_config_entry_first_refresh(self) -> None:
+    last_update_success = True
+
+    async def async_late_first_refresh(self) -> None:
         return None
 
     async def async_ensure_ident_ready(self) -> None:
@@ -71,10 +76,12 @@ class _Coordinator:
 class _Watcher:
     created: list[dict] = []
 
-    def __init__(self, *, missing_fabs, known_addresses, **kwargs) -> None:
-        _Watcher.created.append(
-            {"missing_fabs": set(missing_fabs), "known_addresses": dict(known_addresses)}
-        )
+    def __init__(self, *, missing_fabs, known_addresses, first_checks, **kwargs) -> None:
+        _Watcher.created.append({
+            "missing_fabs": set(missing_fabs),
+            "known_addresses": dict(known_addresses),
+            "first_checks": first_checks,
+        })
 
     async def async_start(self) -> None:
         return None
@@ -178,13 +185,14 @@ class _Setup:
             liberelie, "registered_appliance_name", lambda hass, entry_id, fab: None
         )
         _Listener.started.clear()
+        _Listener.advertised.clear()
         _Listener.stopped.clear()
         _Listener.start_error = None
         _Client.closed.clear()
         _Watcher.created.clear()
 
     async def run(self, entry: _Entry):
-        result = await liberelie._setup_cloud(_Hass(), entry)
+        result = await setup_connected(_Hass(), entry)
         await asyncio.sleep(0)  # let the background tasks run
         return result
 
@@ -208,32 +216,51 @@ def test_static_only_appliance_is_set_up_at_its_address(monkeypatch, caplog) -> 
     assert len(naming) == 1
 
 
-def test_static_only_appliance_that_does_not_answer_is_not_ready(monkeypatch) -> None:
+def test_static_only_appliance_that_does_not_answer_is_left_to_the_watcher(monkeypatch) -> None:
     setup = _Setup(monkeypatch, answers=set())
     entry = _Entry(devices=[], static_ips={STATIC: STATIC_IP})
 
-    with pytest.raises(ConfigEntryNotReady):
-        asyncio.run(setup.run(entry))
+    assert asyncio.run(setup.run(entry)) is True
 
     assert setup.enrolled_at == [(STATIC, STATIC_IP)]
-    assert len(_Listener.started) == 1
-    assert _Listener.stopped == _Listener.started
-    assert entry.runtime_data.listener is None
+    assert entry.runtime_data.coordinators == {}
     assert entry.runtime_data.clients == []
+    assert [w["missing_fabs"] for w in _Watcher.created] == [{STATIC}]
+    assert _Watcher.created[0]["first_checks"] == liberelie.FIRST_CHECKS
 
 
 def test_no_appliance_answering_at_startup_is_retried(monkeypatch) -> None:
     setup = _Setup(monkeypatch, answers=set())
+    monkeypatch.setattr(liberelie, "CONNECT_RETRY_DELAYS", (0.0,))
+    browses: list[int] = []
+
+    async def _discover(**kwargs):
+        browses.append(1)
+        return []
+
+    monkeypatch.setattr(liberelie, "mdns_discover_household", _discover)
     entry = _Entry(devices=[], static_ips={})
 
-    with pytest.raises(ConfigEntryNotReady, match="has no appliances yet"):
-        asyncio.run(setup.run(entry))
+    async def _main() -> None:
+        assert await liberelie._setup_cloud(_Hass(), entry) is True
+        connect = entry.runtime_data.connect_task
+        async with asyncio.timeout(5):
+            while len(browses) < 3:
+                await asyncio.sleep(0)
+        assert not connect.done()
+        await liberelie._async_teardown(entry.runtime_data)
+        assert connect.cancelled()
+
+    asyncio.run(_main())
 
     assert setup.enrolled_at == []
-    assert _Listener.started == []
+    assert _Listener.advertised == []
+    assert _Listener.stopped == _Listener.started
 
 
-def test_appliances_of_another_household_stay_a_setup_error(monkeypatch) -> None:
+def test_appliances_of_another_household_are_an_error_and_not_retried(
+    monkeypatch, caplog,
+) -> None:
     setup = _Setup(monkeypatch, answers=set())
 
     async def _other_household(**kwargs):
@@ -242,8 +269,11 @@ def test_appliances_of_another_household_stay_a_setup_error(monkeypatch) -> None
     monkeypatch.setattr(liberelie, "mdns_household_ids", _other_household)
     entry = _Entry(devices=[], static_ips={})
 
-    assert asyncio.run(setup.run(entry)) is False
-    assert _Listener.started == []
+    assert asyncio.run(setup.run(entry)) is True
+
+    assert "in household FEDCBA9876543210" in caplog.text
+    assert setup.enrolled_at == []
+    assert _Listener.advertised == []
 
 
 def test_listed_and_static_only_appliances_are_both_set_up(monkeypatch) -> None:

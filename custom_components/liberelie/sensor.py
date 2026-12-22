@@ -22,6 +22,8 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    STATE_UNKNOWN,
+    STATE_UNAVAILABLE,
     EntityCategory,
     UnitOfEnergy,
     UnitOfLength,
@@ -2210,30 +2212,30 @@ class MieleLanLastCycleSensor(MieleLanEntity, RestoreSensor):
 
     def __init__(self, coordinator: MieleLanCoordinator) -> None:
         super().__init__(coordinator, "last_cycle")
-        self._restored_state: str | None = None
-        self._restored_attrs: dict[str, Any] = {}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        last = await self.async_get_last_sensor_data()
-        if last is not None and isinstance(last.native_value, str):
-            self._restored_state = last.native_value
         extra = await self.async_get_last_extra_data()
-        if extra is not None and isinstance(extra.json_dict, dict):
-            self._restored_attrs = dict(extra.json_dict)
+        if extra is None:
+            return
+        saved = dict(extra.as_dict())
+        if "program_name" not in saved:
+            # Saved by 1.0.x, which stored the name only as the state.
+            last = await self.async_get_last_state()
+            if last is not None and last.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                saved["program_name"] = last.state
+        self.coordinator.restore_cycle(saved)
 
     @property
     def native_value(self) -> str | None:
         rec = self.coordinator.data.last_cycle if self.coordinator.data else None
-        if rec is not None and rec.program_name:
-            return rec.program_name
-        return self._restored_state
+        return rec.program_name if rec is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         rec = self.coordinator.data.last_cycle if self.coordinator.data else None
         if rec is None:
-            return dict(self._restored_attrs)
+            return {}
         return {
             "outcome": rec.outcome,
             "program_id": rec.program_id,
@@ -2250,8 +2252,12 @@ class MieleLanLastCycleSensor(MieleLanEntity, RestoreSensor):
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
-        attrs = self.extra_state_attributes
-        return RestoredExtraData(attrs) if attrs else None
+        rec = self.coordinator.data.last_cycle if self.coordinator.data else None
+        if rec is None:
+            return None
+        return RestoredExtraData(
+            {"program_name": rec.program_name, **self.extra_state_attributes}
+        )
 
 
 class MieleLanWasherHardwareSensor(MieleLanEntity, SensorEntity):

@@ -14,6 +14,7 @@ from .const import (
     CONF_GROUP_ID,
     CONF_GROUP_KEY,
     CONF_REFRESH_TOKEN,
+    CONF_STATIC_IPS,
     DOMAIN,
 )
 from .dop2 import parse_software_ids
@@ -30,7 +31,29 @@ TO_REDACT: set[str] = {
     "fab",
     "fab_number",
     "xkm_fab_number",
+    # /WLAN/: the home network's name and addresses.
+    "SSID",
+    "BSSID",
+    "MAC",
+    "IP",
+    "Gateway",
+    "Netmask",
+    "DNS1",
+    "DNS2",
 }
+
+
+def _without_fabs(config: dict[str, Any]) -> dict[str, Any]:
+    """The static-IP map is keyed by fab number, which redaction by key misses."""
+    static_ips = config.get(CONF_STATIC_IPS)
+    if not static_ips:
+        return config
+    return {
+        **config,
+        CONF_STATIC_IPS: {
+            f"appliance_{idx}": ip for idx, ip in enumerate(static_ips.values(), 1)
+        },
+    }
 
 
 def _coord_snapshot(coord: Any) -> dict[str, Any]:
@@ -84,8 +107,8 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "version": entry.version,
             "minor_version": entry.minor_version,
-            "data": dict(entry.data),
-            "options": dict(entry.options),
+            "data": _without_fabs(dict(entry.data)),
+            "options": _without_fabs(dict(entry.options)),
         },
         "listener": {
             "active": listener is not None,

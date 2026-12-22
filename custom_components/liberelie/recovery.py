@@ -76,6 +76,7 @@ class MissedApplianceWatcher:
         min_retry_gap: float = MIN_RETRY_GAP,
         max_retry_gap: float = MAX_RETRY_GAP,
         announce_debounce: float = ANNOUNCE_DEBOUNCE,
+        first_checks: tuple[float, ...] = (),
     ) -> None:
         self._missing = set(missing_fabs)
         self._enrolled_ips = set(enrolled_ips)
@@ -89,6 +90,7 @@ class MissedApplianceWatcher:
         self._min_retry_gap = min_retry_gap
         self._max_retry_gap = max_retry_gap
         self._announce_debounce = announce_debounce
+        self._first_checks = first_checks
         # Where setup last knew each missed appliance to be.
         self._known: dict[str, str] = {
             fab: ip for fab, ip in (known_addresses or {}).items()
@@ -265,6 +267,9 @@ class MissedApplianceWatcher:
         await self._check_candidates()
 
     async def _periodic_checks(self) -> None:
+        for delay in self._first_checks:
+            await asyncio.sleep(delay)
+            await self._check_candidates()
         while True:
             await asyncio.sleep(self._check_interval)
             await self._check_candidates()

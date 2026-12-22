@@ -137,7 +137,7 @@ def test_setup_stops_the_listener_when_its_start_fails_with_oserror(monkeypatch)
         def __init__(self, **kwargs) -> None:
             pass
 
-        async def start(self) -> None:
+        async def bind(self) -> None:
             raise OSError(errno.EADDRINUSE, "address already in use")
 
         async def stop(self) -> None:

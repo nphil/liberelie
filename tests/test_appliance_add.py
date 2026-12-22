@@ -38,6 +38,7 @@ from custom_components.liberelie.push_listener import PushEvent
 from custom_components.liberelie.recovery import MissedApplianceWatcher
 from custom_components.liberelie import transport
 from tests import test_entity_snapshot as snapshot
+from tests.support import setup_connected
 from tests.support import FakeSession, WireRequest, attach_wire, fake_entry, new_hass, run_unloads
 
 GROUP_ID = "00" * 8
@@ -106,7 +107,10 @@ class _Listener:
     def __init__(self, *, on_push, **kwargs) -> None:
         self.on_push = on_push
 
-    async def start(self) -> None:
+    async def bind(self) -> None:
+        return None
+
+    async def advertise(self, host_ip: str) -> None:
         return None
 
     async def stop(self) -> None:
@@ -269,7 +273,7 @@ class _Harness:
 
     async def setup(self) -> MieleLanRuntimeData:
         self.wire.appliances.pop(MISSED_IP)  # off while Home Assistant starts
-        assert await liberelie._setup_cloud(self.hass, self.entry) is True
+        assert await setup_connected(self.hass, self.entry) is True
         self.entry.state = ConfigEntryState.LOADED
         self.wire.appliances[MISSED_IP] = MISSED
         await self.settle()
@@ -539,3 +543,49 @@ async def test_after_unload_an_added_signal_reaches_no_platform(tmp_path) -> Non
 
     assert collected == []
     await hass.async_stop(force=True)
+
+
+@pytest.mark.asyncio
+async def test_setup_returns_before_any_appliance_answers_and_entities_follow(
+    harness, monkeypatch,
+) -> None:
+    """Setup is done while mDNS is still silent; each appliance's entities
+    appear once it has answered, without waiting for a slower one."""
+    h = harness(options={"static_ips": {MISSED: MISSED_IP}})
+    browse_done, slow = asyncio.Event(), asyncio.Event()
+    real_browse = liberelie.mdns_discover_household
+
+    async def _browse(**kwargs):
+        await browse_done.wait()
+        return await real_browse(**kwargs)
+
+    real_refresh = MieleLanCoordinator.async_late_first_refresh
+
+    async def _refresh(coord):
+        if coord.fab == MISSED:
+            await slow.wait()
+        await real_refresh(coord)
+
+    monkeypatch.setattr(liberelie, "mdns_discover_household", _browse)
+    monkeypatch.setattr(MieleLanCoordinator, "async_late_first_refresh", _refresh)
+
+    async with asyncio.timeout(1):
+        assert await liberelie._setup_cloud(h.hass, h.entry) is True
+    h.entry.state = ConfigEntryState.LOADED
+    runtime = h.entry.runtime_data
+    assert runtime.coordinators == {} and h.added == []
+    assert not runtime.connect_task.done()
+
+    browse_done.set()
+    async with asyncio.timeout(5):
+        while GOOD not in runtime.coordinators:
+            await asyncio.sleep(0)
+    await h.settle()
+    assert h.unique_ids(GOOD) and not h.unique_ids(MISSED)
+
+    slow.set()
+    async with asyncio.timeout(5):
+        await runtime.connect_task
+    await h.settle()
+    assert h.unique_ids(MISSED)
+    assert list(runtime.coordinators) == [GOOD, MISSED]

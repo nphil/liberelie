@@ -273,8 +273,11 @@ async def _async_start_delayed(call: ServiceCall) -> None:
     """Schedule a delayed start (in minutes) on a DOP2 washing machine."""
     fab = _resolve_fab(call.hass, call.data[ATTR_DEVICE_ID])
     coordinator = _resolve_coordinator(call.hass, fab)
-    if coordinator.device_type not in LAUNDRY_FAMILY:
-        raise HomeAssistantError("Delayed start is only supported on laundry appliances.")
+    if not coordinator.washer_options_supported:
+        raise HomeAssistantError(
+            "Delayed start is only supported on washing machines and washer-dryers."
+        )
+    coordinator.check_laundry_selection_status()
     minutes = call.data[ATTR_DELAY_MINUTES]
     opts = coordinator.data.washer_options if coordinator.data else None
     mode = 1

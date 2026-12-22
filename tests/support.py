@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+import custom_components.liberelie as liberelie
 from custom_components.liberelie import MieleLanRuntimeData
 from custom_components.liberelie.coordinator import MieleLanCoordinator, MieleLanData
 
@@ -228,3 +229,14 @@ def make_coordinator(
     if register is not None:
         entry.runtime_data = MieleLanRuntimeData(coordinators={register: coord})
     return coord
+
+
+async def setup_connected(hass: Any, entry: Any) -> bool:
+    """`_setup_cloud`, then wait for the background connect to finish."""
+    if not hasattr(hass, "verify_event_loop_thread"):
+        # The dispatcher checks this; the hand-made hass fakes lack it.
+        hass.verify_event_loop_thread = lambda what: None
+    ok = await liberelie._setup_cloud(hass, entry)
+    if ok:
+        await entry.runtime_data.connect_task
+    return ok

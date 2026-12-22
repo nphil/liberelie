@@ -12,7 +12,8 @@ from custom_components.liberelie.enrollment import (
     EnrolledDevice,
     EnrollmentResult,
 )
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from tests.support import setup_connected
 
 WASHER = "000100000001"
 DRYER = "000100000002"
@@ -36,7 +37,10 @@ class _Listener:
     def __init__(self, **kwargs) -> None:
         pass
 
-    async def start(self) -> None:
+    async def bind(self) -> None:
+        return None
+
+    async def advertise(self, host_ip: str) -> None:
         return None
 
     async def stop(self) -> None:
@@ -112,9 +116,17 @@ def _patch_setup(monkeypatch, *, refresh, cleanup=None) -> list[str]:
     class _Coordinator:
         def __init__(self, hass, entry, client, *, fab, enrollment) -> None:
             self.fab = fab
+            self.last_update_success = False
+            self.last_exception: Exception | None = None
 
-        async def async_config_entry_first_refresh(self) -> None:
-            await refresh(self.fab)
+        async def async_late_first_refresh(self) -> None:
+            # Like DataUpdateCoordinator: a failure is recorded, not raised.
+            try:
+                await refresh(self.fab)
+            except UpdateFailed as err:
+                self.last_exception = err
+                return
+            self.last_update_success = True
             events.append(f"refreshed {self.fab}")
 
         async def async_ensure_ident_ready(self) -> None:
@@ -157,7 +169,7 @@ def test_first_refresh_waits_for_the_slowest_appliance_not_the_sum(monkeypatch) 
     async def _main() -> bool:
         nonlocal barrier
         barrier = asyncio.Barrier(2)
-        return await liberelie._setup_cloud(hass, entry)
+        return await setup_connected(hass, entry)
 
     assert asyncio.run(_main()) is True
     assert events == [f"refreshed {DRYER}", f"refreshed {WASHER}"]
@@ -165,12 +177,10 @@ def test_first_refresh_waits_for_the_slowest_appliance_not_the_sum(monkeypatch) 
     assert list(entry.runtime_data.coordinators) == [WASHER, DRYER]
 
 
-def test_a_failed_first_refresh_lets_the_others_finish_before_closing_its_client(
-    monkeypatch,
-) -> None:
+def test_a_failed_first_refresh_does_not_hold_up_or_close_the_others(monkeypatch) -> None:
     async def _refresh(fab: str) -> None:
         if fab == WASHER:
-            raise ConfigEntryNotReady("HTTP error 404: API error for /State")
+            raise UpdateFailed("HTTP error 404: API error for /State")
         await asyncio.sleep(0.05)
 
     class _Watcher:
@@ -185,11 +195,11 @@ def test_a_failed_first_refresh_lets_the_others_finish_before_closing_its_client
     hass = _Hass()
     entry = _Entry()
 
-    assert asyncio.run(liberelie._setup_cloud(hass, entry)) is True
+    assert asyncio.run(setup_connected(hass, entry)) is True
 
-    # The washer is left out (see test_setup_partial_failure.py), but only
-    # once every other refresh has finished; the dryer keeps its client.
-    assert events == [f"refreshed {DRYER}", "closed 203.0.113.1"]
+    # The washer is left out (see test_setup_partial_failure.py) as soon as it
+    # fails; the dryer keeps its client.
+    assert events == ["closed 203.0.113.1", f"refreshed {DRYER}"]
     assert list(entry.runtime_data.coordinators) == [DRYER]
 
 
@@ -210,12 +220,13 @@ def test_setup_does_not_wait_for_the_stale_subscription_sweep(monkeypatch) -> No
     entry = _Entry()
 
     async def _main() -> None:
-        ok = await asyncio.wait_for(liberelie._setup_cloud(_Hass(), entry), SETUP_TIMEOUT)
+        ok = await asyncio.wait_for(setup_connected(_Hass(), entry), SETUP_TIMEOUT)
         assert ok is True
         for _ in range(10):  # let the background sweep start
             await asyncio.sleep(0)
         assert sorted(started) == [WASHER, DRYER]
-        assert len(entry.background) == 1 and not entry.background[0].done()
-        entry.background[0].cancel()
+        connect, sweep = entry.background
+        assert connect.done() and not sweep.done()
+        sweep.cancel()
 
     asyncio.run(_main())

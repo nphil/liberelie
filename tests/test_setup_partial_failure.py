@@ -15,7 +15,7 @@ from custom_components.liberelie.enrollment import (
     EnrolledDevice,
     EnrollmentResult,
 )
-from homeassistant.exceptions import ConfigEntryNotReady
+from tests.support import setup_connected
 
 GOOD = "000100000001"
 FLAKY = "000100000002"
@@ -34,7 +34,10 @@ class _Listener:
     def __init__(self, **kwargs) -> None:
         pass
 
-    async def start(self) -> None:
+    async def bind(self) -> None:
+        return None
+
+    async def advertise(self, host_ip: str) -> None:
         return None
 
     async def stop(self) -> None:
@@ -58,9 +61,9 @@ class _Coordinator:
     def __init__(self, hass, entry, client, *, fab, enrollment) -> None:
         self.fab = fab
 
-    async def async_config_entry_first_refresh(self) -> None:
-        if self.fab == FLAKY:
-            raise ConfigEntryNotReady("ResponseError: HTTP error 404: API error for /State")
+    async def async_late_first_refresh(self) -> None:
+        self.last_update_success = self.fab != FLAKY
+        self.last_exception = "ResponseError: HTTP error 404: API error for /State"
 
     async def async_ensure_ident_ready(self) -> None:
         return None
@@ -163,7 +166,7 @@ def test_flaky_first_refresh_leaves_only_that_appliance_out(monkeypatch) -> None
     entry = _Entry()
 
     async def _main():
-        ok = await liberelie._setup_cloud(hass, entry)
+        ok = await setup_connected(hass, entry)
         await asyncio.sleep(0)  # let the background cleanup run
         return ok
 
@@ -206,7 +209,7 @@ def test_watcher_gets_the_known_addresses_of_missed_appliances(monkeypatch) -> N
         watcher=_RecordingWatcher,
     )
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _StaticEntry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _StaticEntry())) is True
 
     # The configured address of the appliance that could not be enrolled, and
     # the enrolled address of the one whose first refresh failed. Not the
@@ -235,7 +238,7 @@ def test_watcher_probes_quietly(monkeypatch) -> None:
     monkeypatch.setattr(liberelie, "signed_get_fabs", _signed_get_fabs)
 
     async def _main():
-        assert await liberelie._setup_cloud(_Hass(), _Entry()) is True
+        assert await setup_connected(_Hass(), _Entry()) is True
         await probes[0]("203.0.113.2")
 
     asyncio.run(_main())
@@ -272,7 +275,7 @@ def test_issue_names_appliances_like_home_assistant_does(monkeypatch) -> None:
         lambda hass, entry_id, fab: "Downstairs dishwasher" if fab == off else None,
     )
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _TypedEntry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _TypedEntry())) is True
 
     by_id = _issues_by_id(issues)
     assert by_id[issue_id("entry1", off)]["translation_placeholders"]["appliance"] == (
@@ -292,7 +295,7 @@ def test_unreachable_appliance_that_is_set_up_raises_no_issue(monkeypatch) -> No
     issues = _patch_setup(monkeypatch)  # FLAKY fails its first refresh
     monkeypatch.setattr(liberelie, "registered_appliance_name", lambda hass, entry_id, fab: "Dryer")
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _Entry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _Entry())) is True
 
     assert issues == []
     assert issue_id("entry1", FLAKY) not in DELETED_ISSUES
@@ -309,7 +312,7 @@ def test_unreachable_appliance_never_set_up_raises_the_unreachable_issue(monkeyp
         monkeypatch, failed=[FailedDevice(fab=off, reason="no LAN IP found", transient=True)],
     )
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _TypedEntry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _TypedEntry())) is True
 
     issue = _issues_by_id(issues)[issue_id("entry1", off)]
     assert issue["translation_key"] == "appliance_unreachable"
@@ -324,7 +327,7 @@ def test_failure_the_user_can_fix_raises_an_issue_even_when_set_up(monkeypatch) 
     issues = _patch_setup(monkeypatch, failed=[FailedDevice(fab=off, reason=reason)])
     monkeypatch.setattr(liberelie, "registered_appliance_name", lambda hass, entry_id, fab: "Dishwasher")
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _TypedEntry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _TypedEntry())) is True
 
     by_id = _issues_by_id(issues)
     assert list(by_id) == [issue_id("entry1", off)]  # not FLAKY, which is only unreachable
@@ -339,7 +342,7 @@ def test_only_an_appliance_that_set_up_has_its_issue_deleted(monkeypatch) -> Non
     a missing appliance's issue from before its fab number was hashed."""
     issues = _patch_setup(monkeypatch)
 
-    assert asyncio.run(liberelie._setup_cloud(_Hass(), _Entry())) is True
+    assert asyncio.run(setup_connected(_Hass(), _Entry())) is True
 
     assert sorted(DELETED_ISSUES) == sorted(
         ["unenrolled_devices_entry1", *issue_ids("entry1", GOOD), issue_ids("entry1", FLAKY)[1]]
@@ -435,7 +438,7 @@ def _setup_with_hint_spy(monkeypatch, failed) -> list[dict]:
     monkeypatch.setattr(liberelie, "_hint_other_households", _spy)
 
     async def _main():
-        assert await liberelie._setup_cloud(_Hass(), _Entry()) is True
+        assert await setup_connected(_Hass(), _Entry()) is True
         await asyncio.sleep(0)  # let the background check run
 
     asyncio.run(_main())

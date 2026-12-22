@@ -20,7 +20,9 @@ rules:
   dependency-transparency:
     status: exempt
     comment: Zero third-party runtime PyPI dependencies; MieleH256, DOP2, and SuperVision are self-contained.
-  docs-actions: done
+  docs-actions:
+    status: todo
+    comment: Not yet written in the README.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
@@ -29,13 +31,17 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup: done
+  test-before-setup:
+    status: exempt
+    comment: Setup must not wait for appliances that are usually asleep; they are reached in a background task and their entities added as they answer.
   unique-config-entry: done
 
   # Silver
   action-exceptions: done
   config-entry-unloading: done
-  docs-configuration-parameters: done
+  docs-configuration-parameters:
+    status: todo
+    comment: Not yet written in the README.
   docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
@@ -53,25 +59,47 @@ rules:
   diagnostics:
     status: done
     comment: Redacted config-entry and per-device diagnostics in diagnostics.py.
-  discovery: done
-  discovery-update-info: done
-  docs-data-update: done
-  docs-examples: done
-  docs-known-limitations: done
-  docs-supported-devices: done
+  discovery:
+    status: exempt
+    comment: Zeroconf announcements never start a flow (the household key is needed first); they only abort as configured or foreign.
+  discovery-update-info:
+    status: exempt
+    comment: Appliance addresses are not stored from discovery; every setup browses mDNS again.
+  docs-data-update:
+    status: todo
+    comment: Not yet written in the README.
+  docs-examples:
+    status: todo
+    comment: Not yet written in the README.
+  docs-known-limitations:
+    status: todo
+    comment: Not yet written in the README.
+  docs-supported-devices:
+    status: todo
+    comment: Not yet written in the README.
   docs-supported-functions: done
-  docs-troubleshooting: done
-  docs-use-cases: done
+  docs-troubleshooting:
+    status: todo
+    comment: Not yet written in the README.
+  docs-use-cases:
+    status: todo
+    comment: Not yet written in the README.
   dynamic-devices: done
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
   entity-translations: done
-  exception-translations: done
+  exception-translations:
+    status: todo
+    comment: Action and entity errors are raised as plain English strings.
   icon-translations: done
-  reconfiguration-flow: done
+  reconfiguration-flow:
+    status: todo
+    comment: No reconfigure step; addresses and push are changed in the options flow.
   repair-issues: done
-  stale-devices: done
+  stale-devices:
+    status: todo
+    comment: A removed appliance keeps its device; there is no removal hook.
 
   # Platinum
   async-dependency:
@@ -80,4 +108,6 @@ rules:
   inject-websession:
     status: done
     comment: MieleTransport accepts an injected Home Assistant aiohttp ClientSession without owning its lifecycle.
-  strict-typing: done
+  strict-typing:
+    status: todo
+    comment: Not type-checked in strict mode and no py.typed.

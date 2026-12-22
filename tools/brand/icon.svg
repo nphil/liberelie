@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#22304a"/><stop offset=".55" stop-color="#131b2c"/><stop offset="1" stop-color="#0a0f1a"/></linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".56" r=".5"><stop offset="0" stop-color="#2fb5f5" stop-opacity=".42"/><stop offset=".6" stop-color="#1b7fd0" stop-opacity=".12"/><stop offset="1" stop-color="#1b7fd0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eef2f7"/><stop offset="1" stop-color="#c9d2df"/></linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3548"/><stop offset="1" stop-color="#161d2b"/></linearGradient>
+    <linearGradient id="chrome" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".3" stop-color="#b4bfce"/><stop offset=".52" stop-color="#eef2f7"/><stop offset=".78" stop-color="#8391a6"/><stop offset="1" stop-color="#cfd7e2"/></linearGradient>
+    <radialGradient id="glass" cx=".5" cy=".42" r=".62"><stop offset="0" stop-color="#1c3350"/><stop offset=".7" stop-color="#0c1626"/><stop offset="1" stop-color="#060b14"/></radialGradient>
+    <linearGradient id="waterBack" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a8fe0"/><stop offset="1" stop-color="#0d4f9e"/></linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fe0ff"/><stop offset=".35" stop-color="#2eb4f7"/><stop offset="1" stop-color="#1268c9"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc56b"/><stop offset="1" stop-color="#f07a1e"/></linearGradient>
+    <clipPath id="drum"><circle cx="256" cy="302" r="85"/></clipPath>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="11"/></filter>
+    <filter id="blur4" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#plate)"/>
+  <rect width="512" height="512" rx="116" fill="url(#halo)"/>
+  <rect x="2.5" y="2.5" width="507" height="507" rx="113.5" fill="none" stroke="#8fb4e6" stroke-opacity=".28" stroke-width="5"/>
+
+  <ellipse cx="256" cy="443" rx="152" ry="13" fill="#000" opacity=".55" filter="url(#soft)"/>
+  <rect x="124" y="424" width="42" height="17" rx="6" fill="#7d8aa0"/><rect x="346" y="424" width="42" height="17" rx="6" fill="#7d8aa0"/>
+  <rect x="98" y="76" width="316" height="356" rx="34" fill="url(#body)"/>
+  <rect x="100" y="78" width="312" height="352" rx="32" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="3"/>
+
+  <!-- control panel -->
+  <rect x="120" y="98" width="272" height="62" rx="19" fill="url(#panel)"/>
+  <rect x="140" y="119" width="82" height="20" rx="10" fill="#5fd4ff"/>
+  <rect x="140" y="119" width="82" height="20" rx="10" fill="#5fd4ff" opacity=".6" filter="url(#blur4)"/>
+  <circle cx="355" cy="129" r="19" fill="url(#chrome)"/><rect x="352" y="113" width="6" height="15" rx="3" fill="#f07a1e"/>
+  <circle cx="296" cy="129" r="6.5" fill="#66748c"/><circle cx="318" cy="129" r="6.5" fill="#66748c"/>
+
+  <!-- door -->
+  <circle cx="256" cy="306" r="121" fill="#0b1220" opacity=".28" filter="url(#blur4)"/>
+  <circle cx="256" cy="302" r="118" fill="url(#chrome)"/>
+  <circle cx="256" cy="302" r="95" fill="#26324a"/>
+  <circle cx="256" cy="302" r="85" fill="url(#glass)"/>
+  <g clip-path="url(#drum)">
+    <path d="M160 300 C190 270 222 276 252 296 S318 322 352 286 V400 H160Z" fill="url(#waterBack)" opacity=".85"/>
+    <path d="M160 318 C186 342 220 340 250 318 S316 290 352 318 V400 H160Z" fill="url(#water)"/>
+    <path d="M168 325 C192 343 222 338 250 318 S314 291 345 312" fill="none" stroke="#d8f7ff" stroke-width="5" stroke-linecap="round" opacity=".9"/>
+    <circle cx="222" cy="262" r="12" fill="#9be8ff" opacity=".85"/><circle cx="218" cy="258" r="3.6" fill="#fff"/>
+    <circle cx="256" cy="238" r="7.5" fill="#9be8ff" opacity=".7"/>
+    <circle cx="284" cy="263" r="9" fill="#9be8ff" opacity=".6"/>
+    <circle cx="234" cy="358" r="6" fill="#e2f9ff" opacity=".55"/><circle cx="282" cy="350" r="8.5" fill="#e2f9ff" opacity=".45"/>
+    <path d="M190 268 A75 75 0 0 1 236 230" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <!-- amber door handle on the ring -->
+  <path d="M347.4 247.1 A106.5 106.5 0 0 1 347.4 356.9" fill="none" stroke="#7a3a08" stroke-opacity=".35" stroke-width="22" stroke-linecap="round" filter="url(#blur4)"/>
+  <path d="M347.4 247.1 A106.5 106.5 0 0 1 347.4 356.9" fill="none" stroke="url(#amber)" stroke-width="19" stroke-linecap="round"/>
+</svg>

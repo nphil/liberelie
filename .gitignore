@@ -84,3 +84,9 @@ bin/
 **.psd
 
 .miele_oauth_*.json
+
+# --- Card build ---
+node_modules/
+card/dev/dist/
+!tools/brand/
+!tools/brand/icon.svg
