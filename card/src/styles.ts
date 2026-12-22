@@ -165,6 +165,7 @@ ha-card[data-stack-pos="bottom"]{border-top-left-radius:4px;border-top-right-rad
 .ml-btn-primary{color:#0b1220;}
 .ml-btn-primary:disabled{color:var(--secondary-text-color);}
 [data-offline="true"] .ml-svg{opacity:0.5;}
+.ml-leak-pill[data-offline="true"] .dot{background:var(--secondary-text-color);}
 .ml-stacked-unit .ml-visual{max-width:168px;}
 .asleep *{animation-play-state:paused!important;}
 @container (max-width:479.98px){

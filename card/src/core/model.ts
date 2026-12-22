@@ -138,18 +138,20 @@ export function viewOf(hass: Hass, source: MachineSource, machine: Machine, now:
     }
   }
 
-  const picker = (role: Role, label: string, names: Record<string, string> = {}, unit = ""): Picker | undefined => {
+  // The machine offers its wash temperatures in Celsius; they are shown in the unit of its temperature reading.
+  const degrees = (label: string) => (at("temperature")?.attributes.unit_of_measurement === "°F" ? label.replace(/^(\d+) ?°C$/, (_, c) => `${Math.round(Number(c) * 1.8 + 32)}°F`) : label);
+  const picker = (role: Role, label: string, names: Record<string, string> = {}, word = (text: string) => text): Picker | undefined => {
     const s = at(role);
     const options = Array.isArray(s?.attributes.options) ? (s!.attributes.options as string[]) : [];
     if (!s || s.state === "unavailable" || options.length < 2) return undefined;
-    return { role, entity: s.entity_id, label, value: s.state, options: options.map((o) => ({ value: o, label: `${names[o] ?? hass.formatEntityState?.(s, o) ?? humanize(o)}${unit}` })) };
+    return { role, entity: s.entity_id, label, value: s.state, options: options.map((o) => ({ value: o, label: word(names[o] ?? hass.formatEntityState?.(s, o) ?? humanize(o)) })) };
   };
   const canChoose = !isRunning && !isPaused && !offline;
   const pickers = canChoose
     ? [
         picker("programSelect", "Program", PROGRAMS),
         picker("drynessSelect", "Dryness", DRYING_STEPS),
-        ...(mobileStart ? [picker("washTemperature", "Temperature"), picker("washSpin", "Spin speed", {}, " rpm"), picker("washSoil", "Soil level", {}, " soil")] : []),
+        ...(mobileStart ? [picker("washTemperature", "Temperature", {}, degrees), picker("washSpin", "Spin speed"), picker("washSoil", "Soil level", {}, (level) => `Soil level ${level}`)] : []),
       ].filter((p): p is Picker => p !== undefined)
     : [];
 

@@ -1,6 +1,6 @@
 {
   "name": "liberelie-card",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Liberelie laundry card: a Miele washer and dryer, drawn and live, on a Home Assistant dashboard.",
   "license": "MIT",
   "private": true,

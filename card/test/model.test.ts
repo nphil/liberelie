@@ -38,7 +38,7 @@ test("controls work only when the machine can take them", () => {
   assert.deepEqual([running.stop?.enabled, running.start?.enabled, running.pickers.length], [true, false, 0]);
   const ready = views("ready");
   assert.deepEqual([ready.washer.start?.enabled, ready.washer.stop?.enabled], [true, false]);
-  assert.equal(ready.washer.pickers.length, 4);
+  assert.deepEqual(ready.washer.pickers.slice(1).map((p) => p.options.at(-1)), [{ value: "40 °C", label: "104°F" }, { value: "1200 rpm", label: "1200 rpm" }, { value: "2", label: "Soil level 2" }]);
   assert.equal(ready.dryer.start?.enabled, false, "no remote start until the dial is on MobileStart");
   assert.match(ready.dryer.sub, /MobileStart/);
 });
