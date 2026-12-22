@@ -7,7 +7,7 @@
  *   - custom:liberelie-pair-card  (Washer + Dryer flush stacked tower OR side-by-side)
  *   - custom:liberelie-card       (Single Washer or Dryer card)
  */
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
 
 const STATUS_META = {
   off: { label: "Off", tone: "idle" },
@@ -116,7 +116,7 @@ const WASHER_ROLES = {
   remoteControl: [["sensor", "remote_control"], ["binary_sensor", "remote_control"]],
   failure: [["binary_sensor", "failure"], ["binary_sensor", "problem"]],
   notification: [["binary_sensor", "notification"], ["binary_sensor", "notification_active"]],
-  notificationMessage: [["sensor", "notification"], ["sensor", "notification_message"]],
+  notificationMessage: [["sensor", "active_notification"], ["sensor", "notification"], ["sensor", "notification_message"]],
   smartGrid: [["binary_sensor", "smart_grid"]],
   power: [["switch", "power"]],
   wake: [["button", "wake"]],
