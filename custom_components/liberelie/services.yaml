@@ -1,0 +1,91 @@
+dump_dop2_leaf:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: liberelie
+    unit:
+      required: true
+      example: 2
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    attribute:
+      required: true
+      example: 1585
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    idx1:
+      required: false
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    idx2:
+      required: false
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+
+dump_rest_resource:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: liberelie
+    resource:
+      required: true
+      example: State
+      selector:
+        select:
+          custom_value: true
+          options:
+            - "Ident"
+            - "State"
+            - "State.ExtendedState"
+            - "Index"
+
+select_program:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: liberelie
+    program_id:
+      required: true
+      example: 200
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+
+start_delayed:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: liberelie
+    delay_minutes:
+      required: true
+      example: 60
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
+          mode: box
